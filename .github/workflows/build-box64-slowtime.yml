@@ -1,0 +1,112 @@
+name: Build Box64 0.4.5-1 UPC Slow-Time Runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BOX64_TAG: v0.4.5-1
+  RELEASE_TAG: box64-upc-v1
+  ASSET: box64-0.4.5-1-upc-slowtime.tzst
+
+jobs:
+  build-box64:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out build metadata
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git cmake make python3 p7zip-full unzip zstd libzydis-dev
+
+      - name: Install Android NDK and Android compatibility root
+        shell: bash
+        run: |
+          wget -q https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
+          unzip -qq android-ndk-r26b-linux.zip
+          git clone --depth 1 https://github.com/termux/termux-docker.git
+          cd termux-docker
+          git fetch --depth 2 origin 148b93d989cbc572719e050135b3e13f115f2a8e
+          git checkout 148b93d989cbc572719e050135b3e13f115f2a8e~1
+          cd ..
+          sudo cp -rf termux-docker/system/arm /system
+          sudo chown -R "$USER:$USER" /system
+          sudo chmod 755 -R /system
+
+      - name: Clone exact Box64 source and apply slow-time patch
+        shell: bash
+        run: |
+          git clone --branch "${BOX64_TAG}" --depth 1 https://github.com/ptitSeb/box64.git box64
+          git -C box64 apply "$GITHUB_WORKSPACE/box64-slowtime.patch"
+          git -C box64 apply "$GITHUB_WORKSPACE/box64-android-start-main.patch"
+          cd box64
+          headers=(src/wrapped/wrappedd3dadapter9_genvate.h src/wrapped/*_private.h)
+          python3 rebuild_wrappers.py . PANDORA HAVE_LD80BITS NOALIGN HAVE_TRACE ANDROID TERMUX STATICBUILD LA64 PPC64LE -- "${headers[@]}"
+          cd ..
+          grep -q 'BOX64_SLOWTIME_FILE' box64/src/slowtime.c
+          grep -q 'BOX64_REVISION 5' box64/src/box64version.h
+          test -f box64/src/include/dynacache.h
+          test -f box64/src/tools/dynacache.c
+          grep -q 'BOX64_DYNACACHE_FOLDER' box64/src/include/env.h
+          grep -q 'BOX64_ANDROID_GUEST_START_MAIN' box64/src/emu/entrypoint.c
+
+      - name: Build Box64 for Android ARM64
+        shell: bash
+        run: |
+          export NDK="$GITHUB_WORKSPACE/android-ndk-r26b"
+          export CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          cmake -S box64 -B box64/build \
+            -DCMAKE_C_COMPILER="$CC" \
+            -DANDROID=ON \
+            -DARM64=ON \
+            -DARM_DYNAREC=ON \
+            -DBAD_SIGNAL=ON \
+            -DNOLOADADDR=ON \
+            -DTERMUX=OFF \
+            -DSTATICBUILD=OFF \
+            -DCMAKE_C_FLAGS=-DBOX64_ANDROID_GUEST_START_MAIN \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCI=OFF
+          cmake --build box64/build --parallel
+          test -x box64/build/box64
+          file box64/build/box64
+          readelf -h box64/build/box64 | grep -E 'AArch64|ARM64'
+          readelf --dyn-syms box64/build/box64 | grep -q 'my___libc_start_main'
+          strings box64/build/box64 | grep -q 'BOX64_DYNACACHE_FOLDER'
+          strings box64/build/box64 | grep -q 'BOX64_SLOWTIME_FILE'
+          strings box64/build/box64 | grep -q 'Box64 arm64 v0.4.5'
+
+      - name: Package runtime archive
+        shell: bash
+        run: |
+          rm -rf package
+          mkdir -p package/usr/local/bin
+          cp box64/build/box64 package/usr/local/bin/box64
+          chmod 755 package/usr/local/bin/box64
+          tar --zstd -cf "${ASSET}" -C package .
+          tar --zstd -tf "${ASSET}"
+          sha256sum "${ASSET}"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: box64-0.4.5-1-upc-slowtime
+          path: box64-0.4.5-1-upc-slowtime.tzst
+          if-no-files-found: error
+
+      - name: Publish Box64 runtime release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" \
+              --title "Box64 0.4.5-1 UPC Slow-Time Runtime" --prerelease \
+              --notes "Box64 0.4.5-1 ARM64 runtime with upstream DynaCache and the tested internal guest clock scaling hook."
+          fi

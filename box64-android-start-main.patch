@@ -1,0 +1,64 @@
+--- a/src/emu/entrypoint.c
++++ b/src/emu/entrypoint.c
+@@ -29,6 +29,61 @@
+     SetRBP(emu, Pop64(emu));    // restore RBP
+     emu->quit = 1; // finished!
+ }
++#ifdef BOX64_ANDROID_GUEST_START_MAIN
++/*
++ * Android builds still execute x86_64 ELF guests whose glibc startup
++ * imports __libc_start_main.  Keep the Android __libc_init entrypoint for
++ * the host-side loader, but also export the normal guest startup wrapper.
++ */
++EXPORT int32_t my___libc_start_main(x64emu_t* emu, int (*main) (int, char * *, char * *), int argc, char * * ubp_av, void (*init) (void), void (*fini) (void), void (*rtld_fini) (void), void (* stack_end))
++{
++    (void)argc; (void)ubp_av; (void)fini; (void)rtld_fini; (void)stack_end;
++
++    if(my_context->elfs[0])
++        MallocHookRun(my_context->elfs[0]);
++
++    if(init) {
++        uintptr_t old_rsp = GetRSP(emu);
++        uintptr_t old_rbp = GetRBP(emu);
++        Push64(emu, GetRBP(emu));
++        SetRBP(emu, GetRSP(emu));
++        SetRSP(emu, GetRSP(emu)&~0xFLL);
++        PushExit(emu);
++        SetRDX(emu, (uint64_t)my_context->envv);
++        SetRSI(emu, (uint64_t)my_context->argv);
++        SetRDI(emu, (uint64_t)my_context->argc);
++        R_RIP=(uint64_t)*init;
++        DynaRun(emu);
++        if(emu->error)
++            return 0;
++        SetRSP(emu, GetRBP(emu));
++        SetRBP(emu, Pop64(emu));
++        SetRSP(emu, old_rsp);
++        SetRBP(emu, old_rbp);
++        emu->quit = 0;
++    } else if(my_context->elfs[0]) {
++        RunElfInit(my_context->elfs[0], emu);
++    }
++    if(my_context->elfs[0])
++        MarkElfInitDone(my_context->elfs[0]);
++
++    Push64(emu, GetRBP(emu));
++    SetRBP(emu, GetRSP(emu));
++    SetRSP(emu, GetRSP(emu)&~0xFLL);
++    PushExit(emu);
++    SetRDX(emu, (uint64_t)my_context->envv);
++    SetRSI(emu, (uint64_t)my_context->argv);
++    SetRDI(emu, (uint64_t)my_context->argc);
++    R_RIP=(uint64_t)main;
++    DynaRun(emu);
++    if(!emu->quit) {
++        SetRSP(emu, GetRBP(emu));
++        SetRBP(emu, Pop64(emu));
++        emu->quit = 1;
++    }
++    return (int)GetEAX(emu);
++}
++#endif
+ #else
+ EXPORT int32_t my___libc_start_main(x64emu_t* emu, int (*main) (int, char * *, char * *), int argc, char * * ubp_av, void (*init) (void), void (*fini) (void), void (*rtld_fini) (void), void (* stack_end))
+ {

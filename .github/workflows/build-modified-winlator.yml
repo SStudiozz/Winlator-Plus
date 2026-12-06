@@ -1,0 +1,203 @@
+name: Build Modified Winlator APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_RELEASE_TAG: source-v2
+  SOURCE_ARCHIVE: winlator-11.2-xinputfix-source.tar.zst
+  BOX64_RELEASE_TAG: box64-upc-v1
+  BOX64_ASSET: box64-0.4.5-1-upc-slowtime.tzst
+  JAVA_VERSION: '17'
+  ANDROID_PLATFORM: 'android-35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
+  ANDROID_NDK: '24.0.8215888'
+  CMAKE_VERSION: '3.22.1'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out build metadata
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK, NDK, and CMake
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK}" \
+            "cmake;${CMAKE_VERSION}"
+
+      - name: Download the complete modified Winlator source release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p source
+          gh release download "${SOURCE_RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "${SOURCE_ARCHIVE}" \
+            --dir source
+          test -s "source/${SOURCE_ARCHIVE}"
+          sha256sum "source/${SOURCE_ARCHIVE}"
+
+      - name: Extract the complete Winlator source
+        shell: bash
+        run: |
+          tar --zstd -xf "source/${SOURCE_ARCHIVE}"
+          test -f winlator-11.2-complete/app/gradlew
+          test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/widget/TouchpadView.java
+          test -f winlator-11.2-complete/.github/workflows/build-apk.yml
+
+      - name: Apply Box64 0.4.5-1 runtime identity and migration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('winlator-11.2-complete/app/app/src/main')
+          version = root / 'java/com/winlator/core/DefaultVersion.java'
+          text = version.read_text()
+          text = text.replace('public static final String BOX64 = "0.4.4";', 'public static final String BOX64 = "0.4.5-1-upc-slowtime";')
+          version.write_text(text)
+          launcher = root / 'java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java'
+          text = launcher.read_text()
+          old = '        String currentBox64Version = preferences.getString("current_box64_version", "");\n\n        if (!box64Version.equals(currentBox64Version)) {'
+          new = '        String currentBox64Version = preferences.getString("current_box64_version", "");\n\n        // Migrate the old APK\'s mislabeled 0.4.4 selector only.\n        if ("0.4.4".equals(box64Version) || "0.4.4".equals(currentBox64Version)) {\n            box64Version = DefaultVersion.BOX64;\n            preferences.edit().putString("box64_version", box64Version).apply();\n        }\n\n        if (!box64Version.equals(currentBox64Version)) {'
+          if old not in text:
+              raise SystemExit('Box64 extraction block not found')
+          launcher.write_text(text.replace(old, new, 1))
+          if '0.4.5-1-upc-slowtime' not in version.read_text():
+              raise SystemExit('Box64 version replacement failed')
+          PY
+
+      - name: Apply Roblox Studio launch provenance diagnostics
+        shell: bash
+        run: |
+          chmod +x apply-roblox-diagnostics.sh
+          ./apply-roblox-diagnostics.sh winlator-11.2-complete
+          grep -n "Launch provenance" \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+
+      - name: Enable UPC per-container Box64 DynaCache
+        shell: bash
+        run: |
+          chmod +x apply-upc-cache.sh
+          ./apply-upc-cache.sh winlator-11.2-complete
+          grep -n "BOX64_DYNACACHE_FOLDER" \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+
+      - name: Add Winlator Files sidebar storage provider
+        shell: bash
+        run: |
+          chmod +x apply-documents-provider.sh
+          ./apply-documents-provider.sh winlator-11.2-complete
+          grep -n "WinlatorDocumentsProvider" \
+            winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
+
+      - name: Inject and verify UPC Box64 runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release download "${BOX64_RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "${BOX64_ASSET}" \
+            --dir /tmp
+          test -s "/tmp/${BOX64_ASSET}"
+          cp "/tmp/${BOX64_ASSET}" \
+            winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}
+          tar --zstd -tf \
+            winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET} \
+            ./usr/local/bin/box64
+          tar --zstd -xOf \
+            winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET} \
+            ./usr/local/bin/box64 > /tmp/box64-upc
+          strings /tmp/box64-upc | grep -q 'BOX64_DYNACACHE_FOLDER'
+          strings /tmp/box64-upc | grep -q 'BOX64_SLOWTIME_FILE'
+          strings /tmp/box64-upc | grep -q 'Box64 arm64 v0.4.5'
+          strings /tmp/box64-upc | grep -q 'my___libc_start_main'
+
+      - name: Verify bundled Box64 runtime is the UPC build
+        shell: bash
+        run: |
+          test -s "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
+          tar --zstd -tf \
+            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
+          tar --zstd -xOf \
+            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}" \
+            ./usr/local/bin/box64 > /tmp/box64-bundled
+          ! find winlator-11.2-complete/app/app/src/main/assets/box64 -maxdepth 1 -name 'box64-0.4.4.tzst' -print -quit | grep -q .
+          strings /tmp/box64-bundled | grep -q 'Box64 arm64 v0.4.5'
+          strings /tmp/box64-bundled | grep -q 'my___libc_start_main'
+          strings /tmp/box64-bundled | grep -q 'BOX64_DYNACACHE_FOLDER'
+          strings /tmp/box64-bundled | grep -q 'BOX64_SLOWTIME_FILE'
+          sha256sum \
+            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
+
+      - name: Use direct Gradle distribution endpoint
+        shell: bash
+        run: |
+          if command -v gradle >/dev/null 2>&1; then
+            echo "Using runner Gradle: $(command -v gradle)"
+            gradle --version
+          else
+            gradle_version=8.14.5
+            curl --fail --location --retry 10 --retry-all-errors --retry-delay 8 \
+              --connect-timeout 30 \
+              "https://services.gradle.org/distributions/gradle-${gradle_version}-bin.zip" \
+              --output "$RUNNER_TEMP/gradle.zip"
+            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/gradle-${gradle_version}/bin" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/gradle-${gradle_version}/bin/gradle" --version
+          fi
+
+      - name: Build the actual modified Winlator source
+        working-directory: winlator-11.2-complete/app
+        shell: bash
+        run: |
+          gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify and package the actual Winlator APK
+        shell: bash
+        run: |
+          apk="winlator-11.2-complete/app/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          mkdir -p artifacts
+          cp "$apk" artifacts/winlator-11.2-modified-debug.apk
+          sha256sum artifacts/winlator-11.2-modified-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlator-11.2-modified-debug
+          path: artifacts/winlator-11.2-modified-debug.apk
+          if-no-files-found: error
+
+      - name: Publish actual Winlator APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: modified-apk
+          name: Modified Winlator 11.2 APK
+          prerelease: true
+          body: |
+            Built from the modified Winlator 11.2 source archive stored in release `source-v2`, with Roblox Studio launch provenance diagnostics applied during CI.
+          files: artifacts/winlator-11.2-modified-debug.apk

@@ -1,0 +1,414 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9eb7f3ce..717c4c19 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -458,6 +458,7 @@ set(ELFLOADER_SRC
+     "${BOX64_ROOT}/src/emu/x64run_private.c"
+     "${BOX64_ROOT}/src/emu/x64shaext.c"
+     "${BOX64_ROOT}/src/emu/x64syscall.c"
++    "${BOX64_ROOT}/src/slowtime.c"
+     "${BOX64_ROOT}/src/emu/x64tls.c"
+     "${BOX64_ROOT}/src/emu/x64trace.c"
+     "${BOX64_ROOT}/src/librarian/librarian.c"
+diff --git a/src/wrapped/wrappedlibc_private.h b/src/wrapped/wrappedlibc_private.h
+index c147d76d..b805e9e9 100644
+--- a/src/wrapped/wrappedlibc_private.h
++++ b/src/wrapped/wrappedlibc_private.h
+@@ -157,9 +157,9 @@ GOW(clock_getcpuclockid, iFip)
+ //GO(__clock_getres, 
+ GOW(clock_getres, iFip)
+ //GO(__clock_gettime, 
+-GOW(clock_gettime, iFip)
++GOM(clock_gettime, iFEip)
+ //GO(__clock_nanosleep, 
+-GOW(clock_nanosleep, iFiipp)
++GOM(clock_nanosleep, iFEiipp)
+ //GO(__clock_settime, 
+ GOW(clock_settime, iFip)
+ //GO(__clone, 
+@@ -723,7 +723,7 @@ GO(getsubopt, iFppp)
+ GOW(gettext, pFp)
+ GOW(gettid, iFv)
+ GO(__gettimeofday, iFpp)
+-GO(gettimeofday, iFpp)
++GOM(gettimeofday, iFEpp)
+ GOW(getttyent, pFv)
+ GOW(getttynam, pFp)
+ GOW(getuid, uFv)
+@@ -1377,7 +1377,7 @@ GOWM(munmap, iFEpL)
+ GO(muntrace, vFv)
+ GO(name_to_handle_at, iFipppi)
+ GO(__nanosleep, iFpp)
+-GOW(nanosleep, iFpp)
++GOM(nanosleep, iFEpp)
+ //GO(__nanosleep_nocancel, 
+ //GO(__netlink_assert_response, 
+ #ifdef STATICBUILD
+diff --git a/src/wrapped/wrappedlibrt.c b/src/wrapped/wrappedlibrt.c
+index 438b3312..82d0a5ca 100644
+--- a/src/wrapped/wrappedlibrt.c
++++ b/src/wrapped/wrappedlibrt.c
+@@ -21,6 +21,30 @@
+ #include "callback.h"
+ #include "librarian.h"
+ #include "box64context.h"
++#include "../slowtime.h"
++
++/* Guest-only clock wrappers. The host Box64 runtime never calls these. */
++EXPORT int my_clock_gettime(x64emu_t* emu, int clock_id, struct timespec* tp)
++{
++    (void)emu;
++    return box64_slowtime_clock_gettime((clockid_t)clock_id, tp);
++}
++EXPORT int my_clock_nanosleep(x64emu_t* emu, int clock_id, int flags,
++                              const struct timespec* req, struct timespec* rem)
++{
++    (void)emu;
++    return box64_slowtime_clock_nanosleep((clockid_t)clock_id, flags, req, rem);
++}
++EXPORT int my_gettimeofday(x64emu_t* emu, struct timeval* tv, void* tz)
++{
++    (void)emu;
++    return box64_slowtime_gettimeofday(tv, tz);
++}
++EXPORT int my_nanosleep(x64emu_t* emu, const struct timespec* req, struct timespec* rem)
++{
++    (void)emu;
++    return box64_slowtime_nanosleep(req, rem);
++}
+ #include "emu/x64emu_private.h"
+ 
+ #undef aio_suspend
+diff --git a/src/wrapped/wrappedlibrt_private.h b/src/wrapped/wrappedlibrt_private.h
+index e6a82143..9887d088 100644
+--- a/src/wrapped/wrappedlibrt_private.h
++++ b/src/wrapped/wrappedlibrt_private.h
+@@ -24,8 +24,8 @@ GOM(aio_write, iFEp)
+ GOM(aio_write64, iFEp)
+ GO(clock_getcpuclockid, iFip)
+ GO(clock_getres, iFip)
+-GO(clock_gettime, iFip)
+-GO(clock_nanosleep, iFiipp)
++GOM(clock_gettime, iFEip)
++GOM(clock_nanosleep, iFEiipp)
+ GO(clock_settime, iFip)
+ GOM(lio_listio, iFEipip)
+ // lio_listio64
+diff --git a/src/slowtime.h b/src/slowtime.h
+new file mode 100644
+index 00000000..8d4a0238
+--- /dev/null
++++ b/src/slowtime.h
+@@ -0,0 +1,22 @@
++#ifndef BOX64_SLOWTIME_H
++#define BOX64_SLOWTIME_H
++
++#include <time.h>
++#include <sys/time.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++int box64_slowtime_clock_gettime(clockid_t clock_id, struct timespec *tp);
++int box64_slowtime_gettimeofday(struct timeval *tv, void *tz);
++int box64_slowtime_nanosleep(const struct timespec *req, struct timespec *rem);
++int box64_slowtime_clock_nanosleep(clockid_t clock_id, int flags,
++                                   const struct timespec *req,
++                                   struct timespec *rem);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/slowtime.c b/src/slowtime.c
+new file mode 100644
+index 00000000..9ab145ad
+--- /dev/null
++++ b/src/slowtime.c
+@@ -0,0 +1,229 @@
++#define _GNU_SOURCE
++#include "slowtime.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++/*
++ * This module is deliberately inside Box64. It never interposes Android's
++ * libc and never changes the clock used by Box64 itself. Only guest-visible
++ * libc calls are routed here by the wrappers.
++ */
++typedef struct slow_clock_s {
++    struct timespec host_anchor;
++    struct timespec guest_anchor;
++} slow_clock_t;
++
++static pthread_mutex_t slow_lock = PTHREAD_MUTEX_INITIALIZER;
++static int slow_initialized;
++static float slow_factor = 1.0f;
++static char slow_file[512];
++static long long slow_last_read_ns;
++static slow_clock_t mono_clock;
++static slow_clock_t real_clock;
++
++static long long ts_to_ns(const struct timespec *t)
++{
++    return (long long)t->tv_sec * 1000000000LL + t->tv_nsec;
++}
++
++static struct timespec ns_to_ts(long long n)
++{
++    struct timespec t;
++    if (n < 0) n = 0;
++    t.tv_sec = (time_t)(n / 1000000000LL);
++    t.tv_nsec = (long)(n % 1000000000LL);
++    return t;
++}
++
++static int host_clock(clockid_t id, struct timespec *tp)
++{
++#ifdef SYS_clock_gettime
++    return (int)syscall(SYS_clock_gettime, id, tp);
++#else
++    return clock_gettime(id, tp);
++#endif
++}
++
++static int host_sleep(clockid_t id, int flags, const struct timespec *req,
++                      struct timespec *rem)
++{
++#ifdef SYS_clock_nanosleep
++    return (int)syscall(SYS_clock_nanosleep, id, flags, req, rem);
++#else
++    if (flags & TIMER_ABSTIME) return clock_nanosleep(id, flags, req, rem);
++    return nanosleep(req, rem);
++#endif
++}
++
++static long long host_mono_ns(void)
++{
++    struct timespec t;
++    if (host_clock(CLOCK_MONOTONIC, &t) != 0) return 0;
++    return ts_to_ns(&t);
++}
++
++static float clamp_factor(float f)
++{
++    if (!(f >= 0.0f)) return 1.0f;
++    if (f > 1.0f) return 1.0f;
++    return f;
++}
++
++static void refresh_factor_locked(long long now_ns)
++{
++    if (!slow_file[0] || now_ns - slow_last_read_ns < 20000000LL) return;
++    slow_last_read_ns = now_ns;
++
++    int fd = open(slow_file, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return;
++    char buf[64] = {0};
++    ssize_t n = read(fd, buf, sizeof(buf) - 1);
++    close(fd);
++    if (n <= 0) return;
++
++    char *end = NULL;
++    float next = clamp_factor(strtof(buf, &end));
++    if (!end || end == buf) return;
++    if (next == slow_factor) return;
++
++    struct timespec mono_now, real_now;
++    if (host_clock(CLOCK_MONOTONIC, &mono_now) != 0 ||
++        host_clock(CLOCK_REALTIME, &real_now) != 0) return;
++
++    long long mono_guest = ts_to_ns(&mono_clock.guest_anchor) +
++        (ts_to_ns(&mono_now) - ts_to_ns(&mono_clock.host_anchor)) *
++        (long long)(slow_factor * 1000000.0f) / 1000000LL;
++    long long real_guest = ts_to_ns(&real_clock.guest_anchor) +
++        (ts_to_ns(&real_now) - ts_to_ns(&real_clock.host_anchor)) *
++        (long long)(slow_factor * 1000000.0f) / 1000000LL;
++
++    mono_clock.host_anchor = mono_now;
++    mono_clock.guest_anchor = ns_to_ts(mono_guest);
++    real_clock.host_anchor = real_now;
++    real_clock.guest_anchor = ns_to_ts(real_guest);
++    slow_factor = next;
++}
++
++static void init_locked(void)
++{
++    if (slow_initialized) return;
++    slow_initialized = 1;
++
++    const char *path = getenv("BOX64_SLOWTIME_FILE");
++    if (path && *path) {
++        strncpy(slow_file, path, sizeof(slow_file) - 1);
++        slow_file[sizeof(slow_file) - 1] = 0;
++    }
++    const char *env = getenv("BOX64_TIME_SCALE");
++    if (env && *env) slow_factor = clamp_factor(strtof(env, NULL));
++
++    host_clock(CLOCK_MONOTONIC, &mono_clock.host_anchor);
++    mono_clock.guest_anchor = mono_clock.host_anchor;
++    host_clock(CLOCK_REALTIME, &real_clock.host_anchor);
++    real_clock.guest_anchor = real_clock.host_anchor;
++    slow_last_read_ns = 0;
++}
++
++static int scaled_clock(clockid_t id)
++{
++    return id == CLOCK_MONOTONIC || id == CLOCK_MONOTONIC_RAW ||
++           id == CLOCK_BOOTTIME || id == CLOCK_REALTIME;
++}
++
++static int virtual_now(clockid_t id, struct timespec *out)
++{
++    if (!scaled_clock(id)) return host_clock(id, out);
++
++    pthread_mutex_lock(&slow_lock);
++    init_locked();
++    struct timespec host;
++    if (host_clock(id, &host) != 0) {
++        pthread_mutex_unlock(&slow_lock);
++        return -1;
++    }
++    refresh_factor_locked(host_mono_ns());
++    slow_clock_t *clock = id == CLOCK_REALTIME ? &real_clock : &mono_clock;
++    long long elapsed = ts_to_ns(&host) - ts_to_ns(&clock->host_anchor);
++    long long value = ts_to_ns(&clock->guest_anchor) +
++        (long long)(elapsed * (double)slow_factor);
++    *out = ns_to_ts(value);
++    pthread_mutex_unlock(&slow_lock);
++    return 0;
++}
++
++int box64_slowtime_clock_gettime(clockid_t clock_id, struct timespec *tp)
++{
++    if (!tp) { errno = EFAULT; return -1; }
++    return virtual_now(clock_id, tp);
++}
++
++int box64_slowtime_gettimeofday(struct timeval *tv, void *tz)
++{
++    if (!tv) { errno = EFAULT; return -1; }
++    struct timespec t;
++    if (virtual_now(CLOCK_REALTIME, &t) != 0) return -1;
++    tv->tv_sec = t.tv_sec;
++    tv->tv_usec = t.tv_nsec / 1000;
++    (void)tz;
++    return 0;
++}
++
++static float current_factor(void)
++{
++    pthread_mutex_lock(&slow_lock);
++    init_locked();
++    refresh_factor_locked(host_mono_ns());
++    float f = slow_factor;
++    pthread_mutex_unlock(&slow_lock);
++    return f;
++}
++
++int box64_slowtime_nanosleep(const struct timespec *req, struct timespec *rem)
++{
++    return box64_slowtime_clock_nanosleep(CLOCK_MONOTONIC, 0, req, rem);
++}
++
++int box64_slowtime_clock_nanosleep(clockid_t id, int flags,
++                                   const struct timespec *req,
++                                   struct timespec *rem)
++{
++    if (!req) { errno = EFAULT; return -1; }
++    if (!scaled_clock(id)) return host_sleep(id, flags, req, rem);
++
++    float f = current_factor();
++    if (f >= 0.999999f) return host_sleep(id, flags, req, rem);
++
++    if (flags & TIMER_ABSTIME) {
++        /* Convert a guest virtual deadline back into the host clock domain. */
++        struct timespec now_host, now_guest;
++        if (host_clock(id, &now_host) != 0 || virtual_now(id, &now_guest) != 0)
++            return -1;
++        long long guest_delta = ts_to_ns(req) - ts_to_ns(&now_guest);
++        if (guest_delta <= 0) return 0;
++        if (f <= 0.000001f) {
++            struct timespec tick = {0, 20000000L};
++            while (current_factor() <= 0.000001f) host_sleep(CLOCK_MONOTONIC, 0, &tick, NULL);
++            return box64_slowtime_clock_nanosleep(id, flags, req, rem);
++        }
++        long long host_deadline = ts_to_ns(&now_host) +
++            (long long)((double)guest_delta / f);
++        struct timespec target = ns_to_ts(host_deadline);
++        return host_sleep(id, TIMER_ABSTIME, &target, rem);
++    }
++
++    long long duration = ts_to_ns(req);
++    if (duration <= 0) return 0;
++    if (f <= 0.000001f) {
++        struct timespec tick = {0, 20000000L};
++        while (current_factor() <= 0.000001f) host_sleep(CLOCK_MONOTONIC, 0, &tick, NULL);
++        return 0;
++    }
++    struct timespec scaled = ns_to_ts((long long)((double)duration / f));
++    return host_sleep(id, 0, &scaled, rem);
++}
+[1mdiff --git a/src/emu/entrypoint.c b/src/emu/entrypoint.c[m
+[1mindex 2c7aea2d..5ba1fe4b 100644[m
+[1m--- a/src/emu/entrypoint.c[m
+[1m+++ b/src/emu/entrypoint.c[m
+[36m@@ -29,6 +29,50 @@[m [mvoid EXPORT my___libc_init(x64emu_t* emu, void* raw_args , void (*onexit)(void)[m
+     SetRBP(emu, Pop64(emu));    // restore RBP[m
+     emu->quit = 1; // finished![m
+ }[m
+[32m+[m
+[32m+[m[32m/* Android Box64 also runs ordinary glibc-linked x86_64 ELF programs.[m
+[32m+[m[32m * Wine imports __libc_start_main, so export it alongside __libc_init. */[m
+[32m+[m[32mEXPORT int32_t my___libc_start_main(x64emu_t* emu, int (*main) (int, char * *, char * *), int argc, char * * ubp_av, void (*init) (void), void (*fini) (void), void (*rtld_fini) (void), void (* stack_end))[m
+[32m+[m[32m{[m
+[32m+[m[32m    (void)argc; (void)ubp_av; (void)fini; (void)rtld_fini; (void)stack_end;[m
+[32m+[m[32m    if(my_context->elfs[0]) MallocHookRun(my_context->elfs[0]);[m
+[32m+[m[32m    if(init) {[m
+[32m+[m[32m        uintptr_t old_rsp = GetRSP(emu), old_rbp = GetRBP(emu);[m
+[32m+[m[32m        Push64(emu, GetRBP(emu));[m
+[32m+[m[32m        SetRBP(emu, GetRSP(emu));[m
+[32m+[m[32m        SetRSP(emu, GetRSP(emu)&~0xFLL);[m
+[32m+[m[32m        PushExit(emu);[m
+[32m+[m[32m        SetRDX(emu, (uint64_t)my_context->envv);[m
+[32m+[m[32m        SetRSI(emu, (uint64_t)my_context->argv);[m
+[32m+[m[32m        SetRDI(emu, (uint64_t)my_context->argc);[m
+[32m+[m[32m        R_RIP=(uint64_t)init;[m
+[32m+[m[32m        DynaRun(emu);[m
+[32m+[m[32m        if(emu->error) return 0;[m
+[32m+[m[32m        SetRSP(emu, GetRBP(emu));[m
+[32m+[m[32m        SetRBP(emu, Pop64(emu));[m
+[32m+[m[32m        SetRSP(emu, old_rsp);[m
+[32m+[m[32m        SetRBP(emu, old_rbp);[m
+[32m+[m[32m        emu->quit = 0;[m
+[32m+[m[32m    } else if(my_context->elfs[0]) {[m
+[32m+[m[32m        RunElfInit(my_context->elfs[0], emu);[m
+[32m+[m[32m    }[m
+[32m+[m[32m    if(my_context->elfs[0]) MarkElfInitDone(my_context->elfs[0]);[m
+[32m+[m[32m    Push64(emu, GetRBP(emu));[m
+[32m+[m[32m    SetRBP(emu, GetRSP(emu));[m
+[32m+[m[32m    SetRSP(emu, GetRSP(emu)&~0xFLL);[m
+[32m+[m[32m    PushExit(emu);[m
+[32m+[m[32m    SetRDX(emu, (uint64_t)my_context->envv);[m
+[32m+[m[32m    SetRSI(emu, (uint64_t)my_context->argv);[m
+[32m+[m[32m    SetRDI(emu, (uint64_t)my_context->argc);[m
+[32m+[m[32m    R_RIP=(uint64_t)main;[m
+[32m+[m[32m    DynaRun(emu);[m
+[32m+[m[32m    if(!emu->quit) {[m
+[32m+[m[32m        SetRSP(emu, GetRBP(emu));[m
+[32m+[m[32m        SetRBP(emu, Pop64(emu));[m
+[32m+[m[32m        emu->quit = 1;[m
+[32m+[m[32m    }[m
+[32m+[m[32m    return (int)GetEAX(emu);[m
+[32m+[m[32m}[m
+ #else[m
+ EXPORT int32_t my___libc_start_main(x64emu_t* emu, int (*main) (int, char * *, char * *), int argc, char * * ubp_av, void (*init) (void), void (*fini) (void), void (*rtld_fini) (void), void (* stack_end))[m
+ {[m
