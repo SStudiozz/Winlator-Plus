@@ -1,6 +1,8 @@
 # Winlator-Plus
 
-A practical, performance-focused Winlator 11.2 derivative for Android devices, with special attention to Mali GPUs and reliable Box64-based Windows application startup.
+A practical, performance-focused **Winlator derivative** for Android devices, with special attention to Mali GPUs and reliable Box64-based Windows application startup.
+
+Winlator-Plus is based on the original [Winlator project by Bruno Silva (`brunodev85` / BrunoSX)](https://github.com/brunodev85/winlator) and its contributors. This repository credits the upstream author and does not claim ownership of Winlator. See [UPSTREAM.md](UPSTREAM.md) for attribution and licensing details.
 
 > **Status:** Active development. The repository contains the build metadata, patch set, and CI workflows. The complete Android source is consumed as a release asset during CI because it is too large for this repository.
 
@@ -48,7 +50,7 @@ Test basic Windows applications first. If a launch fails, capture the Winlator l
 
 ## Upstream and licensing
 
-Winlator-Plus is a derivative project and should be used in accordance with the licenses of Winlator, Box64, Wine, graphics drivers, and every bundled component. See the upstream Winlator project for the canonical source and license notices. Do not redistribute proprietary Windows applications or runtimes without permission.
+Winlator-Plus is a derivative project based on Bruno Silva’s Winlator and should be used in accordance with the licenses of Winlator, Box64, Wine, graphics drivers, and every bundled component. The canonical Winlator repository is LGPL-2.1 licensed. See [UPSTREAM.md](UPSTREAM.md) and the upstream repository for the complete notices. Do not redistribute proprietary Windows applications or runtimes without permission.
 
 ## Contributions
 
