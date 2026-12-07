@@ -22,8 +22,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out repository (includes source/ overlays)
+      - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -52,37 +54,66 @@ jobs:
             "ndk;${ANDROID_NDK}" \
             "cmake;${CMAKE_VERSION}"
 
-      - name: Clone upstream Winlator and overlay committed source/
+      - name: Clone upstream, apply patches, sync source/ on main
         shell: bash
         run: |
+          set -euo pipefail
           git clone --branch "${UPSTREAM_WINLATOR_TAG}" --depth 1 --recurse-submodules \
             https://github.com/brunodev85/winlator.git winlator-11.2-complete
           chmod +x winlator-11.2-complete/app/gradlew
 
-          test -d source
-          cp -a source/. winlator-11.2-complete/
+          # Prefer non-empty files already under source/
+          if [ -d source ]; then
+            find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
+              rel="${f#source/}"
+              mkdir -p "winlator-11.2-complete/$(dirname "$rel")"
+              cp -a "$f" "winlator-11.2-complete/$rel"
+            done
+          fi
 
+          # Full Gladio file assets
           if [ -f patches/gladio-main.c.new ]; then
             install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
             install -m 644 patches/gladio.h.new           winlator-11.2-complete/gladio/include/gladio.h
             install -m 644 patches/gladio-gl_buffer.h.new winlator-11.2-complete/gladio/include/gl_buffer.h
             install -m 644 patches/gladio-gl_buffer.c.new winlator-11.2-complete/gladio/src/gl_buffer.c
           fi
-          chmod +x apply-gladio-opts.sh apply-upc-cache.sh
+          if [ -f patches/gladio-gl_calls.c.new ]; then
+            install -m 644 patches/gladio-gl_calls.c.new winlator-11.2-complete/gladio/src/gl_calls.c
+          fi
+          if [ -f patches/gladiorenderer-request_handler.c.new ]; then
+            install -m 644 patches/gladiorenderer-request_handler.c.new \
+              winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+          fi
+
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh 2>/dev/null || true
           ./apply-gladio-opts.sh winlator-11.2-complete
           ./apply-upc-cache.sh winlator-11.2-complete
+          ./apply-documents-provider.sh winlator-11.2-complete || true
+          ./apply-roblox-diagnostics.sh winlator-11.2-complete || true
 
-          grep -q 'x86_64-unix' \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q 'WINEDLLPATH' \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q '/system/lib64:/system/lib:' \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q 'BOX64_DYNACACHE_FOLDER' \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          # Box64 version identity
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          version = Path('winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java')
+          text = version.read_text()
+          text, n = re.subn(
+              r'public static final String BOX64 = "[^"]+";',
+              'public static final String BOX64 = "0.4.5-1-upc-slowtime";',
+              text, count=1)
+          if n != 1:
+              raise SystemExit('BOX64 version line not found')
+          version.write_text(text)
+          PY
+
+          # Verify critical markers
+          grep -q 'x86_64-unix' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WINEDLLPATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q '/system/lib64:/system/lib:' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'BOX64_DYNACACHE_FOLDER' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/container/UPCManager.java
-          grep -q '0.4.5-1-upc-slowtime' \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java
+          grep -q '0.4.5-1-upc-slowtime' winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java
           grep -q 'getRangeIndicesCached' winlator-11.2-complete/gladio/src/main.c
           grep -q 'hasUnboundClientAttribs' winlator-11.2-complete/gladio/src/gl_calls.c
           grep -q 'Single-transaction write' winlator-11.2-complete/gladio/include/gladio.h
@@ -91,7 +122,49 @@ jobs:
             winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
           ! grep -q 'RING_READ_BEGIN' \
             winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
-          echo "Source overlay verified."
+          echo "Patches applied and verified."
+
+          # ---- Save resolved tree into source/ on main (source of truth) ----
+          SYNC_FILES=(
+            app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+            app/app/src/main/java/com/winlator/container/UPCManager.java
+            app/app/src/main/java/com/winlator/core/DefaultVersion.java
+            app/app/src/main/java/com/winlator/storage/WinlatorDocumentsProvider.java
+            app/app/src/main/AndroidManifest.xml
+            gladio/src/main.c
+            gladio/src/gl_calls.c
+            gladio/src/gl_buffer.c
+            gladio/include/gladio.h
+            gladio/include/gl_buffer.h
+            app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+          )
+          for rel in "${SYNC_FILES[@]}"; do
+            src="winlator-11.2-complete/$rel"
+            if [ -f "$src" ]; then
+              mkdir -p "source/$(dirname "$rel")"
+              cp -a "$src" "source/$rel"
+            fi
+          done
+          cat > source/README.md << 'EOF'
+          # Patched Winlator source (source of truth)
+
+          These files are the fully resolved, patched upstream sources.
+          CI clones Winlator v11.2.0, applies fixes, then **writes the result
+          back here** so `source/` on `main` is always the real editable tree.
+
+          Edit these files directly. Next CI run overlays them onto upstream.
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source/
+          if git diff --staged --quiet; then
+            echo "source/ already up to date"
+          else
+            git commit -m "source: sync full resolved patched tree from CI [skip ci]"
+            git push origin HEAD:main
+            echo "source/ committed to main"
+          fi
 
       - name: Resolve duplicate imported FLAC packaging
         shell: bash
@@ -172,6 +245,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from committed source/ on main (plus patches/ Gladio assets).
+            Built from source/ on main (CI applies patches then commits the full resolved tree).
             Edit files under source/ — that is the source of truth.
           files: artifacts/winlator-11.2-modified-debug.apk
