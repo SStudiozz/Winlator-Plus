@@ -88,14 +88,28 @@ jobs:
         shell: bash
         run: |
           root=winlator-11.2-complete/app/app/src/main
-          grep -q '0.4.5-1-upc-slowtime' "$root/java/com/winlator/core/DefaultVersion.java"
-          grep -q 'Migrate the old APK' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
-          grep -q 'Launch provenance:' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
-          grep -q 'Guest launch provenance:' "$root/java/com/winlator/XServerDisplayActivity.java"
-          grep -q 'BOX64_DYNACACHE_FOLDER' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
-          grep -q 'UPCManager' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
-          grep -q 'com.winlator.storage.WinlatorDocumentsProvider' "$root/AndroidManifest.xml"
-          test -s "$root/java/com/winlator/storage/WinlatorDocumentsProvider.java"
+          check_marker() {
+            local label="$1" needle="$2" file="$3"
+            if grep -Fq "$needle" "$file"; then
+              echo "PASS: $label"
+            else
+              echo "FAIL: $label (missing '$needle' in $file)"
+              exit 1
+            fi
+          }
+          check_marker "Box64 identity" "0.4.5-1-upc-slowtime" "$root/java/com/winlator/core/DefaultVersion.java"
+          check_marker "Box64 migration" "Migrate the old APK" "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          check_marker "Launcher provenance" "Launch provenance:" "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          check_marker "Activity provenance" "Guest launch provenance:" "$root/java/com/winlator/XServerDisplayActivity.java"
+          check_marker "UPC DynaCache" "BOX64_DYNACACHE_FOLDER" "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          check_marker "UPC manager" "UPCManager" "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          check_marker "Files provider manifest" "com.winlator.storage.WinlatorDocumentsProvider" "$root/AndroidManifest.xml"
+          if test -s "$root/java/com/winlator/storage/WinlatorDocumentsProvider.java"; then
+            echo "PASS: Files provider source"
+          else
+            echo "FAIL: Files provider source is missing or empty"
+            exit 1
+          fi
           echo 'Winlator-Plus source integrations verified.'
 
       - name: Apply Roblox Studio launch provenance diagnostics
