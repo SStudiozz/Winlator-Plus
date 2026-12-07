@@ -37,7 +37,6 @@ must_replace(
     "    buffer->usage = usage;\n    GLBuffer_invalidateIndexRangeCache(buffer);\n    if (size > buffer->size || !buffer->mappedData) {",
     "bufferdata",
 )
-
 must_replace(
     """void glBufferStorage(GLenum target, GLsizeiptr size, const void* data, GLbitfield flags) {
     GL_CALL_LOCK();
@@ -60,7 +59,6 @@ must_replace(
     ArrayBuffer_rewind(&outputBuffer);""",
     "bufferstorage",
 )
-
 must_replace(
     """    if (!buffer || !buffer->mappedData) {
         GL_CALL_UNLOCK();
@@ -77,7 +75,6 @@ must_replace(
     if (data) memcpy(buffer->mappedData + offset, data, size);""",
     "buffersubdata",
 )
-
 must_replace(
     """void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
     GL_CALL_LOCK();
@@ -113,7 +110,6 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
 }""",
     "drawarrays",
 )
-
 must_replace(
     """void glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instancecount) {
     GL_CALL_LOCK();
@@ -142,40 +138,44 @@ must_replace(
 }""",
     "drawarraysinstanced",
 )
-
 path.write_text(text)
 print("gl_calls.c edits complete")
 PY
 
-grep -q 'hasUnboundClientAttribs' "$gladio_src/src/gl_calls.c" \
-  || { echo "hasUnboundClientAttribs missing after apply"; exit 1; }
-grep -q 'packFromMin' "$gladio_src/src/main.c" \
-  || { echo "packFromMin missing after apply"; exit 1; }
-grep -q 'Single-transaction write' "$gladio_src/include/gladio.h" \
-  || { echo "gl_send single-transaction marker missing"; exit 1; }
-grep -q 'idxCacheValid' "$gladio_src/include/gl_buffer.h" \
-  || { echo "index range cache fields missing"; exit 1; }
-grep -q 'getRangeIndicesCached' "$gladio_src/src/main.c" \
-  || { echo "getRangeIndicesCached missing"; exit 1; }
-grep -q 'GLBuffer_invalidateIndexRangeCache' "$gladio_src/src/gl_calls.c" \
-  || { echo "cache invalidation on buffer updates missing"; exit 1; }
+grep -q 'hasUnboundClientAttribs' "$gladio_src/src/gl_calls.c"
+grep -q 'packFromMin' "$gladio_src/src/main.c"
+grep -q 'Single-transaction write' "$gladio_src/include/gladio.h"
+grep -q 'idxCacheValid' "$gladio_src/include/gl_buffer.h"
+grep -q 'getRangeIndicesCached' "$gladio_src/src/main.c"
+grep -q 'GLBuffer_invalidateIndexRangeCache' "$gladio_src/src/gl_calls.c"
 
-echo "Gladio optimizations applied:"
-echo "  - DrawArrays unused-prefix elimination (first→0 + sliced upload)"
-echo "  - Indexed client-side min/max packing + index rebase"
-echo "  - Legacy per-vertex gather into single contiguous upload"
-echo "  - gl_send header+payload single ring transaction"
-echo "  - Index-range cache (per EBO, invalidated on BufferData/SubData/Storage/Map)"
+echo "Gladio client optimizations applied"
 
 renderer_src="$src_root/app/app/src/main/cpp/gladiorenderer"
-if [[ -f "$script_dir/patches/gladiorenderer-request_handler.patch" ]]; then
-  patch -p1 -d "$renderer_src" < "$script_dir/patches/gladiorenderer-request_handler.patch" \
-    || { echo "gladiorenderer request_handler patch failed"; exit 1; }
-  grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
-    "$renderer_src/src/request_handler.c" \
-    || { echo "texture batch server marker missing"; exit 1; }
-  if grep -q 'RING_READ_BEGIN' "$renderer_src/src/request_handler.c"; then
-    echo "RING_READ_BEGIN still present after texture batch patch"; exit 1
-  fi
-  echo "  - Texture metadata+payload single transaction (client+server)"
-fi
+python3 - "$renderer_src/src/request_handler.c" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+if "ArrayBuffer_getBytes(&context->inputBuffer, imageSize)" in text and "RING_READ_BEGIN" not in text:
+    print("server texture batch already applied")
+else:
+    text = text.replace(
+        "void* imageData = NULL;\n            RING_READ_BEGIN(context->serverRing, imageData, imageSize);",
+        "void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;")
+    text = text.replace(
+        "void* imageData = NULL;\n        RING_READ_BEGIN(context->serverRing, imageData, imageSize);",
+        "void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;")
+    text = text.replace(
+        "void* pixels = NULL;\n    RING_READ_BEGIN(context->serverRing, pixels, imageSize);",
+        "void* pixels = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;")
+    lines = [ln for ln in text.splitlines(True) if "RING_READ_END(context->serverRing);" not in ln]
+    path.write_text("".join(lines))
+    print("server texture batch applied")
+text = path.read_text()
+if "ArrayBuffer_getBytes(&context->inputBuffer, imageSize)" not in text:
+    raise SystemExit("texture batch server marker missing")
+if "RING_READ_BEGIN" in text:
+    raise SystemExit("RING_READ_BEGIN still present")
+print("  - Texture metadata+payload single transaction (client+server)")
+PY
