@@ -1,0 +1,89 @@
+--- a/src/request_handler.c
++++ b/src/request_handler.c
+@@ -476,9 +476,8 @@
+             gl_send(context->clientRing, REQUEST_CODE_GL_COMPRESSED_TEX_IMAGE2D, NULL, 0);
+         }
+         else {
+-            void* imageData = NULL;
+-            RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++            void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+             decompressedData = decompressTexImage2D(internalformat, width, height, imageData, context->threadPool);
+-            RING_READ_END(context->serverRing);
+         }
+     }
+
+@@ -513,9 +512,8 @@
+             gl_send(context->clientRing, REQUEST_CODE_GL_COMPRESSED_TEX_SUB_IMAGE2D, NULL, 0);
+         }
+         else {
+-            void* imageData = NULL;
+-            RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++            void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+             decompressedData = decompressTexImage2D(format, width, height, imageData, context->threadPool);
+-            RING_READ_END(context->serverRing);
+         }
+     }
+
+@@ -860,9 +858,8 @@
+     GLenum type = ArrayBuffer_getInt(&context->inputBuffer);
+     GLint imageSize = ArrayBuffer_getInt(&context->inputBuffer);
+
+-    void* pixels = NULL;
+-    RING_READ_BEGIN(context->serverRing, pixels, imageSize);
++    void* pixels = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+     GLRenderer_drawPixels(currentRenderer, width, height, format, type, pixels);
+-    RING_READ_END(context->serverRing);
+ }
+
+ void gd_handle_glDrawRangeElements(GLContext* context) {
+@@ -2584,10 +2581,9 @@
+         gl_send(context->clientRing, REQUEST_CODE_GL_TEX_IMAGE2D, NULL, 0);
+     }
+     else {
+-        void* imageData = NULL;
+-        RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++        void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+         convertTexImageFormat(target, &internalformat, &format, &type, &imageData, imageSize);
+         glTexImage2D(target, level, internalformat, width, height, border, format, type, imageData);
+-        RING_READ_END(context->serverRing);
+     }
+
+     GLTexture* texture = GLTexture_getBound(target);
+@@ -2632,10 +2628,9 @@
+         gl_send(context->clientRing, REQUEST_CODE_GL_TEX_IMAGE3D, NULL, 0);
+     }
+     else {
+-        void* imageData = NULL;
+-        RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++        void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+         convertTexImageFormat(target, &internalformat, &format, &type, &imageData, imageSize);
+         glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, imageData);
+-        RING_READ_END(context->serverRing);
+     }
+ }
+
+@@ -2689,10 +2684,9 @@
+         gl_send(context->clientRing, REQUEST_CODE_GL_TEX_SUB_IMAGE2D, NULL, 0);
+     }
+     else {
+-        void* imageData = NULL;
+-        RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++        void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+         convertTexImageFormat(target, NULL, &format, &type, &imageData, imageSize);
+         glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, imageData);
+-        RING_READ_END(context->serverRing);
+     }
+ }
+
+@@ -2719,10 +2713,9 @@
+         gl_send(context->clientRing, REQUEST_CODE_GL_TEX_SUB_IMAGE3D, NULL, 0);
+     }
+     else {
+-        void* imageData = NULL;
+-        RING_READ_BEGIN(context->serverRing, imageData, imageSize);
++        void* imageData = imageSize > 0 ? ArrayBuffer_getBytes(&context->inputBuffer, imageSize) : NULL;
+         convertTexImageFormat(target, NULL, &format, &type, &imageData, imageSize);
+         glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, imageData);
+-        RING_READ_END(context->serverRing);
+     }
+ }
