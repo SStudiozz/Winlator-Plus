@@ -14,6 +14,7 @@ Winlator-Plus currently includes only features that are implemented in source or
 - **Per-container UPC DynaCache configuration** with isolated cache folders, compression, size limits, and launch-time environment setup.
 - **Optional slow-time support** through the custom guest clock wrappers and `BOX64_SLOWTIME_FILE` control.
 - **Android guest startup compatibility patch** that exports the missing `my___libc_start_main` wrapper required by x86_64 Wine/glibc programs importing `__libc_start_main@GLIBC_2.34`.
+- **Gladio command-transport optimizations** — eliminate unused DrawArrays vertex prefix copies, pack indexed client-side vertex ranges, gather legacy per-vertex uploads, and batch ring-buffer header+payload into a single transaction.
 - **Box64 host linker fix** so Android’s dynamic linker resolves the aarch64 Box64 binary against Bionic (`/system/lib64`) instead of the guest GNU ld script at `rootfs/usr/lib/libc.so` (avoids “bad ELF magic: 2f2a2047”).
 - **Runtime identity and migration handling** so a previously mislabeled 0.4.4 preference cannot keep selecting a stale Box64 runtime.
 - **Launch provenance diagnostics** for Box64, Wine, prefixes, paths, and relevant Unix/Windows DLL files.
@@ -33,6 +34,7 @@ The project does **not** claim universal frame generation, global shader strippi
 - `apply-upc-cache.sh` — UPC per-container DynaCache integration.
 - `apply-roblox-diagnostics.sh` — launch provenance diagnostics.
 - `apply-documents-provider.sh` — Android Files sidebar provider integration.
+- `apply-gladio-opts.sh` + `patches/gladio-*.new` / `patches/gladio-gl_calls.patch` — Gladio transport optimizations.
 
 ## Building
 
