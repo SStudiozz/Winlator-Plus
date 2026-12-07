@@ -122,6 +122,9 @@ jobs:
           ./apply-upc-cache.sh winlator-11.2-complete
           grep -n "BOX64_DYNACACHE_FOLDER" \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          # Verify Box64 host linker fix (Android Bionic before guest GNU ld script)
+          grep -n '/system/lib64:/system/lib:' \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
 
       - name: Add Winlator Files sidebar storage provider
         shell: bash
@@ -288,5 +291,5 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations applied during CI. The bundled Box64 runtime is the published 0.4.5-1 UPC DynaCache and slow-time build.
+            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations applied during CI. The bundled Box64 runtime is the published 0.4.5-1 UPC DynaCache and slow-time build. Includes the Box64 host linker fix so Android resolves Bionic before the guest GNU ld script.
           files: artifacts/winlator-11.2-modified-debug.apk

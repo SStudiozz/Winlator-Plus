@@ -174,8 +174,22 @@ if 'BOX64_DYNACACHE_FOLDER' not in s:
     if marker not in s:
         raise SystemExit('upstream shared-memory marker not found')
     s = s.replace(marker, block, 1)
+
+# Fix Box64 host startup: Android's dynamic linker must not resolve
+# the host aarch64 box64 binary's DT_NEEDED "libc.so" against the
+# guest GNU ld script at rootfs/usr/lib/libc.so (bad ELF magic 2f2a2047).
+# Prepend system library paths (same pattern as PulseAudioComponent)
+# so Bionic libc is found first; keep the guest path for any shared host libs.
+old_ld = '        envVars.put("LD_LIBRARY_PATH", rootFS.getLibDir().getPath());'
+new_ld = '        // Prefer Android Bionic over the guest GNU ld script in /usr/lib/libc.so\n        envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());'
+if old_ld in s:
+    s = s.replace(old_ld, new_ld, 1)
+elif '"/system/lib64:/system/lib:" + rootFS.getLibDir().getPath()' not in s:
+    raise SystemExit('LD_LIBRARY_PATH line not found for Box64 linker fix')
+
 p.write_text(s)
 PY
 
 grep -q 'BOX64_DYNACACHE_FOLDER' "$launcher"
 grep -q 'UPCManager' "$launcher"
+grep -q '/system/lib64:/system/lib:' "$launcher"
