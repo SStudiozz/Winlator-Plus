@@ -13,7 +13,6 @@ install -m 644 "$script_dir/patches/gladio.h.new"           "$gladio_src/include
 install -m 644 "$script_dir/patches/gladio-gl_buffer.h.new" "$gladio_src/include/gl_buffer.h"
 install -m 644 "$script_dir/patches/gladio-gl_buffer.c.new" "$gladio_src/src/gl_buffer.c"
 
-# Robust in-place edits for the large gl_calls.c (avoids fragile unified-diff hunks)
 python3 - "$gladio_src/src/gl_calls.c" <<'PY'
 from pathlib import Path
 import sys
@@ -105,9 +104,6 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
     flushMappedPersistentBuffers(first, count, NULL, GL_NONE, 0);
     ArrayBuffer_rewind(&outputBuffer);
     ArrayBuffer_putInt(&outputBuffer, mode);
-    /* When client-side unbound attribs are present, vertex data is sliced to
-       [first, first+count). Force first=0 on the wire so the server pointer
-       base matches the packed data. VBO-only draws keep original first. */
     GLint wireFirst = hasUnboundClientAttribs() ? 0 : first;
     ArrayBuffer_putInt(&outputBuffer, wireFirst);
     ArrayBuffer_putInt(&outputBuffer, count);
@@ -170,4 +166,16 @@ echo "  - Indexed client-side min/max packing + index rebase"
 echo "  - Legacy per-vertex gather into single contiguous upload"
 echo "  - gl_send header+payload single ring transaction"
 echo "  - Index-range cache (per EBO, invalidated on BufferData/SubData/Storage/Map)"
-echo "  (Texture metadata+payload batch deferred — needs coordinated server change)"
+
+renderer_src="$src_root/app/app/src/main/cpp/gladiorenderer"
+if [[ -f "$script_dir/patches/gladiorenderer-request_handler.patch" ]]; then
+  patch -p1 -d "$renderer_src" < "$script_dir/patches/gladiorenderer-request_handler.patch" \
+    || { echo "gladiorenderer request_handler patch failed"; exit 1; }
+  grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
+    "$renderer_src/src/request_handler.c" \
+    || { echo "texture batch server marker missing"; exit 1; }
+  if grep -q 'RING_READ_BEGIN' "$renderer_src/src/request_handler.c"; then
+    echo "RING_READ_BEGIN still present after texture batch patch"; exit 1
+  fi
+  echo "  - Texture metadata+payload single transaction (client+server)"
+fi
