@@ -5,6 +5,7 @@
 
 #include "gladio.h"
 #include "gl_context.h"
+#include "gl_buffer.h"
 
 int serverFd = -1;
 ArrayBuffer outputBuffer = {0};
@@ -29,9 +30,14 @@ char* putCachedString(int name, char* string, int length) {
 void getRangeIndices(const void* indices, GLsizei count, GLenum indexType, GLint basevertex, GLuint* range) {
     range[0] = INT32_MAX;
     range[1] = 0;
+    if (!indices || count <= 0) {
+        range[0] = 0;
+        range[1] = 0;
+        return;
+    }
     switch (indexType) {
         case GL_UNSIGNED_BYTE: {
-            GLubyte* values = indices;
+            GLubyte* values = (GLubyte*)indices;
             for (int i = 0; i < count; i++) {
                 range[0] = MIN(values[i] + basevertex, range[0]);
                 range[1] = MAX(values[i] + basevertex, range[1]);
@@ -39,7 +45,7 @@ void getRangeIndices(const void* indices, GLsizei count, GLenum indexType, GLint
             break;
         }
         case GL_UNSIGNED_SHORT: {
-            GLushort* values = indices;
+            GLushort* values = (GLushort*)indices;
             for (int i = 0; i < count; i++) {
                 range[0] = MIN(values[i] + basevertex, range[0]);
                 range[1] = MAX(values[i] + basevertex, range[1]);
@@ -47,13 +53,43 @@ void getRangeIndices(const void* indices, GLsizei count, GLenum indexType, GLint
             break;
         }
         case GL_UNSIGNED_INT: {
-            GLuint* values = indices;
+            GLuint* values = (GLuint*)indices;
             for (int i = 0; i < count; i++) {
                 range[0] = MIN(values[i] + basevertex, range[0]);
                 range[1] = MAX(values[i] + basevertex, range[1]);
             }
             break;
         }
+        default:
+            range[0] = 0;
+            range[1] = 0;
+            break;
+    }
+}
+
+/* Cached variant for ELEMENT_ARRAY_BUFFER draws. */
+void getRangeIndicesCached(GLBuffer* ebo, const void* indices, GLsizei count,
+                           GLenum indexType, GLint basevertex, GLuint* range) {
+    if (ebo && ebo->idxCacheValid &&
+        ebo->idxCachePtr == indices &&
+        ebo->idxCacheCount == count &&
+        ebo->idxCacheType == indexType &&
+        ebo->idxCacheBase == basevertex) {
+        range[0] = ebo->idxCacheMin;
+        range[1] = ebo->idxCacheMax;
+        return;
+    }
+
+    getRangeIndices(indices, count, indexType, basevertex, range);
+
+    if (ebo) {
+        ebo->idxCachePtr = indices;
+        ebo->idxCacheCount = count;
+        ebo->idxCacheType = indexType;
+        ebo->idxCacheBase = basevertex;
+        ebo->idxCacheMin = range[0];
+        ebo->idxCacheMax = range[1];
+        ebo->idxCacheValid = 1;
     }
 }
 
@@ -69,12 +105,10 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
             ArrayBuffer_putInt(&outputBuffer, (uint64_t)indices);
             indices = elementArrayBuffer->mappedData + (uint64_t)indices;
         } else {
-            /* Client-side indices: compute range, rebase, then send compacted indices. */
-            getRangeIndices(indices, count, indexType, basevertex, range);
+            getRangeIndicesCached(elementArrayBuffer, indices, count, indexType, basevertex, range);
             hasRange = 1;
             GLuint minV = range[0];
             if (minV > 0) {
-                /* Rebase indices so vertex data can start at 0 on the server. */
                 char* rebased = malloc((size_t)count * indexSize);
                 if (rebased) {
                     for (int j = 0; j < count; j++) {
@@ -92,8 +126,6 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
                     }
                     ArrayBuffer_putBytes(&outputBuffer, rebased, count * indexSize);
                     free(rebased);
-                    /* basevertex absorbed into rebased indices for the wire format.
-                       Keep original indices + basevertex for any legacy gather path. */
                 } else {
                     ArrayBuffer_putBytes(&outputBuffer, indices, count * indexSize);
                 }
@@ -104,7 +136,7 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
 
         int vtxCount = 0;
         GLuint minV = 0;
-        int packFromMin = !elementArrayBuffer; /* only safe when we control / rebased indices */
+        int packFromMin = !elementArrayBuffer;
         for (int i = 0, j, index; i < clientState->vao->maxEnabledAttribs; i++) {
             if (clientState->vao->attribs[i].state && clientState->vao->attribs[i].pointer) {
                 bool legacyEnabledWithProgram = clientState->vao->attribs[i].state == VERTEX_ATTRIB_LEGACY_ENABLED && clientState->program > 0;
@@ -113,7 +145,7 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
                 if (clientState->vao->attribs[i].state == VERTEX_ATTRIB_ENABLED || legacyEnabledWithProgram) {
                     if (vtxCount == 0) {
                         if (!hasRange) {
-                            getRangeIndices(indices, count, indexType, basevertex, range);
+                            getRangeIndicesCached(elementArrayBuffer, indices, count, indexType, basevertex, range);
                             hasRange = 1;
                         }
                         minV = packFromMin ? range[0] : 0;
@@ -126,7 +158,6 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
                         vtxCount * stride);
                 }
                 else if (clientState->vao->attribs[i].state == VERTEX_ATTRIB_LEGACY_ENABLED) {
-                    /* Gather referenced vertices into one contiguous upload. */
                     char* gathered = malloc((size_t)count * stride);
                     if (gathered) {
                         for (j = 0; j < count; j++) {
@@ -176,7 +207,6 @@ void writeUnboundVertexArrays(GLint first, GLsizei count, const void* indices, G
         }
     }
     else {
-        /* Non-indexed: copy only the [first, first+count) range (no unused prefix). */
         for (int i = 0; i < clientState->vao->maxEnabledAttribs; i++) {
             if (clientState->vao->attribs[i].state && clientState->vao->attribs[i].pointer) {
                 bool legacyEnabledWithProgram = clientState->vao->attribs[i].state == VERTEX_ATTRIB_LEGACY_ENABLED && clientState->program > 0;
