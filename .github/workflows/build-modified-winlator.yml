@@ -68,7 +68,10 @@ jobs:
           root = Path('winlator-11.2-complete/app/app/src/main')
           version = root / 'java/com/winlator/core/DefaultVersion.java'
           text = version.read_text()
-          text = text.replace('public static final String BOX64 = "0.4.4";', 'public static final String BOX64 = "0.4.5-1-upc-slowtime";')
+          import re
+          text, count = re.subn(r'public static final String BOX64 = "[^"]+";', 'public static final String BOX64 = "0.4.5-1-upc-slowtime";', text, count=1)
+          if count != 1:
+              raise SystemExit('Box64 declaration not found')
           version.write_text(text)
           launcher = root / 'java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java'
           text = launcher.read_text()
@@ -80,6 +83,20 @@ jobs:
           if '0.4.5-1-upc-slowtime' not in version.read_text():
               raise SystemExit('Box64 version replacement failed')
           PY
+
+      - name: Verify every Winlator-Plus source integration
+        shell: bash
+        run: |
+          root=winlator-11.2-complete/app/app/src/main
+          grep -q '0.4.5-1-upc-slowtime' "$root/java/com/winlator/core/DefaultVersion.java"
+          grep -q 'Migrate the old APK' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          grep -q 'Launch provenance:' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          grep -q 'Launch provenance:' "$root/java/com/winlator/XServerDisplayActivity.java"
+          grep -q 'BOX64_DYNACACHE_FOLDER' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          grep -q 'UPCManager' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
+          grep -q 'com.winlator.storage.WinlatorDocumentsProvider' "$root/AndroidManifest.xml"
+          test -s "$root/java/com/winlator/storage/WinlatorDocumentsProvider.java"
+          echo 'Winlator-Plus source integrations verified.'
 
       - name: Apply Roblox Studio launch provenance diagnostics
         shell: bash
