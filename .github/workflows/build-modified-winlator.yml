@@ -22,7 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out build metadata
+      - name: Check out repository (includes source/ overlays)
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -52,166 +52,63 @@ jobs:
             "ndk;${ANDROID_NDK}" \
             "cmake;${CMAKE_VERSION}"
 
-      - name: Clone credited upstream Winlator 11.2 source
+      - name: Clone upstream Winlator and overlay committed source/
         shell: bash
         run: |
           git clone --branch "${UPSTREAM_WINLATOR_TAG}" --depth 1 --recurse-submodules \
-            https://github.com/brunodev85/winlator.git winlator-upstream
-          test -f winlator-upstream/app/gradlew
-          test -f winlator-upstream/app/app/src/main/java/com/winlator/core/DefaultVersion.java
-
-      - name: Prepare the complete upstream source tree
-        shell: bash
-        run: |
-          mv winlator-upstream winlator-11.2-complete
+            https://github.com/brunodev85/winlator.git winlator-11.2-complete
           chmod +x winlator-11.2-complete/app/gradlew
-          test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/widget/TouchpadView.java
 
-      - name: Apply Box64 0.4.5-1 runtime identity and migration
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          test -d source
+          cp -a source/. winlator-11.2-complete/
 
-          root = Path('winlator-11.2-complete/app/app/src/main')
-          version = root / 'java/com/winlator/core/DefaultVersion.java'
-          text = version.read_text()
-
-          text, count = re.subn(
-              r'public static final String BOX64 = "[^"]+";',
-              'public static final String BOX64 = "0.4.5-1-upc-slowtime";',
-              text,
-              count=1
-          )
-
-          if count != 1:
-              raise SystemExit('Box64 declaration not found')
-
-          version.write_text(text)
-
-          launcher = root / 'java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java'
-          text = launcher.read_text()
-
-          old = '        String currentBox64Version = preferences.getString("current_box64_version", "");\n\n        if (!box64Version.equals(currentBox64Version)) {'
-
-          new = '        String currentBox64Version = preferences.getString("current_box64_version", "");\n\n        // Migrate the old APK\'s mislabeled 0.4.4 selector only.\n        if ("0.4.4".equals(box64Version) || "0.4.4".equals(currentBox64Version)) {\n            box64Version = DefaultVersion.BOX64;\n            preferences.edit().putString("box64_version", box64Version).apply();\n        }\n\n        if (!box64Version.equals(currentBox64Version)) {'
-
-          if old not in text:
-              raise SystemExit('Box64 extraction block not found')
-
-          launcher.write_text(text.replace(old, new, 1))
-
-          if '0.4.5-1-upc-slowtime' not in version.read_text():
-              raise SystemExit('Box64 version replacement failed')
-          PY
-
-      - name: Apply Roblox Studio launch provenance diagnostics
-        shell: bash
-        run: |
-          chmod +x apply-roblox-diagnostics.sh
-          ./apply-roblox-diagnostics.sh winlator-11.2-complete
-          grep -n "Launch provenance" \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
-
-      - name: Enable UPC per-container Box64 DynaCache
-        shell: bash
-        run: |
-          chmod +x apply-upc-cache.sh
-          ./apply-upc-cache.sh winlator-11.2-complete
-          grep -n "BOX64_DYNACACHE_FOLDER" \
+          grep -q 'x86_64-unix' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -n '/system/lib64:/system/lib:' \
+          grep -q 'WINEDLLPATH' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -n 'x86_64-unix' \
+          grep -q '/system/lib64:/system/lib:' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -n 'WINEDLLPATH' \
+          grep -q 'BOX64_DYNACACHE_FOLDER' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-
-      - name: Add Winlator Files sidebar storage provider
-        shell: bash
-        run: |
-          chmod +x apply-documents-provider.sh
-          ./apply-documents-provider.sh winlator-11.2-complete
-          grep -n "WinlatorDocumentsProvider" \
-            winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
-
-      - name: Apply Gladio command-transport optimizations
-        shell: bash
-        run: |
-          chmod +x apply-gladio-opts.sh
-          ./apply-gladio-opts.sh winlator-11.2-complete
-          grep -n "hasUnboundClientAttribs\|packFromMin\|Single-transaction\|idxCacheValid\|Batch metadata" \
-            winlator-11.2-complete/gladio/src/gl_calls.c \
-            winlator-11.2-complete/gladio/src/main.c \
-            winlator-11.2-complete/gladio/include/gladio.h \
-            winlator-11.2-complete/gladio/include/gl_buffer.h || true
+          test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/container/UPCManager.java
+          grep -q '0.4.5-1-upc-slowtime' \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java
+          grep -q 'getRangeIndicesCached' winlator-11.2-complete/gladio/src/main.c
+          grep -q 'hasUnboundClientAttribs' winlator-11.2-complete/gladio/src/gl_calls.c
+          grep -q 'Single-transaction write' winlator-11.2-complete/gladio/include/gladio.h
+          grep -q 'idxCacheValid' winlator-11.2-complete/gladio/include/gl_buffer.h
           grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
             winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+          ! grep -q 'RING_READ_BEGIN' \
+            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+          echo "Source overlay verified."
 
       - name: Resolve duplicate imported FLAC packaging
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
-
           path = Path('winlator-11.2-complete/app/app/build.gradle')
           text = path.read_text()
-
           libraries = [
-              'libc++_shared.so',
-              'libFLAC.so',
-              'libfluidsynth.so',
-              'libfluidsynth-assetloader.so',
-              'libgio-2.0.so',
-              'libglib-2.0.so',
-              'libgmodule-2.0.so',
-              'libgobject-2.0.so',
-              'libgthread-2.0.so',
-              'libinstpatch-1.0.so',
-              'liboboe.so',
-              'libogg.so',
-              'libopus.so',
-              'libpcre.so',
-              'libpcreposix.so',
-              'libsndfile.so',
-              'libvorbis.so',
-              'libvorbisenc.so',
-              'libvorbisfile.so'
+              'libc++_shared.so','libFLAC.so','libfluidsynth.so','libfluidsynth-assetloader.so',
+              'libgio-2.0.so','libglib-2.0.so','libgmodule-2.0.so','libgobject-2.0.so','libgthread-2.0.so',
+              'libinstpatch-1.0.so','liboboe.so','libogg.so','libopus.so','libpcre.so','libpcreposix.so',
+              'libsndfile.so','libvorbis.so','libvorbisenc.so','libvorbisfile.so'
           ]
-
-          marker = (
-              "    packagingOptions {\n"
-              "        jniLibs {\n"
-              "            pickFirsts += [\n"
-              + "".join(
-                  f"                'lib/arm64-v8a/{lib}'"
-                  + ("," if i < len(libraries) - 1 else "")
-                  + "\n"
-                  for i, lib in enumerate(libraries)
-              )
-              + "            ]\n"
-              + "        }\n"
-              + "    }\n"
-          )
-
           if 'lib/arm64-v8a/libfluidsynth-assetloader.so' not in text:
+              marker = "    packagingOptions {\n        jniLibs {\n            pickFirsts += [\n"
+              marker += "".join(f"                'lib/arm64-v8a/{lib}'" + ("," if i < len(libraries)-1 else "") + "\n"
+                                for i, lib in enumerate(libraries))
+              marker += "            ]\n        }\n    }\n"
               anchor = "    lintOptions {\n"
               if anchor not in text:
-                  raise SystemExit(
-                      'Android build.gradle packaging insertion point not found'
-                  )
-              text = text.replace(anchor, marker + "\n" + anchor, 1)
-              path.write_text(text)
-
-          print("FLAC packaging configuration verified.")
+                  raise SystemExit('packaging insertion point not found')
+              path.write_text(text.replace(anchor, marker + "\n" + anchor, 1))
+          print("FLAC packaging OK")
           PY
 
-          grep -n -A4 -B1 'lib/arm64-v8a/libFLAC.so' \
-            winlator-11.2-complete/app/app/build.gradle
-
-      - name: Inject and verify UPC Box64 runtime
+      - name: Inject UPC Box64 runtime
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -220,71 +117,29 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --pattern "${BOX64_ASSET}" \
             --dir /tmp
-
           test -s "/tmp/${BOX64_ASSET}"
-
           cp "/tmp/${BOX64_ASSET}" \
             winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}
+          tar --zstd -xOf "/tmp/${BOX64_ASSET}" ./usr/local/bin/box64 > /tmp/box64
+          strings /tmp/box64 | grep -q 'BOX64_DYNACACHE_FOLDER'
+          strings /tmp/box64 | grep -q 'BOX64_SLOWTIME_FILE'
+          strings /tmp/box64 | grep -q 'my___libc_start_main'
 
-          tar --zstd -tf \
-            winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET} \
-            ./usr/local/bin/box64
-
-          tar --zstd -xOf \
-            winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET} \
-            ./usr/local/bin/box64 > /tmp/box64-upc
-
-          strings /tmp/box64-upc | grep -q 'BOX64_DYNACACHE_FOLDER'
-          strings /tmp/box64-upc | grep -q 'BOX64_SLOWTIME_FILE'
-          strings /tmp/box64-upc | grep -q 'Box64 arm64 v0.4.5'
-          strings /tmp/box64-upc | grep -q 'my___libc_start_main'
-
-      - name: Verify bundled Box64 runtime is the UPC build
-        shell: bash
-        run: |
-          test -s "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
-
-          tar --zstd -tf \
-            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
-
-          tar --zstd -xOf \
-            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}" \
-            ./usr/local/bin/box64 > /tmp/box64-bundled
-
-          ! find winlator-11.2-complete/app/app/src/main/assets/box64 \
-            -maxdepth 1 -name 'box64-0.4.4.tzst' -print -quit | grep -q .
-
-          strings /tmp/box64-bundled | grep -q 'Box64 arm64 v0.4.5'
-          strings /tmp/box64-bundled | grep -q 'my___libc_start_main'
-          strings /tmp/box64-bundled | grep -q 'BOX64_DYNACACHE_FOLDER'
-          strings /tmp/box64-bundled | grep -q 'BOX64_SLOWTIME_FILE'
-
-          sha256sum \
-            "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
-
-      - name: Build the actual modified Winlator source
+      - name: Build modified Winlator APK
         working-directory: winlator-11.2-complete/app
         shell: bash
         run: |
           chmod +x gradlew
-
           for attempt in 1 2 3; do
             echo "Gradle build attempt ${attempt}/3"
-
             if ./gradlew --no-daemon --stacktrace :app:assembleDebug; then
               exit 0
             fi
-
-            if [ "$attempt" -lt 3 ]; then
-              echo "Transient dependency or network failure; waiting before retry."
-              sleep $((attempt * 20))
-            fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
           done
-
-          echo "Gradle build failed after 3 attempts."
           exit 1
 
-      - name: Verify and package the actual Winlator APK
+      - name: Package APK
         shell: bash
         run: |
           apk="winlator-11.2-complete/app/app/build/outputs/apk/debug/app-debug.apk"
@@ -300,17 +155,13 @@ jobs:
           path: artifacts/winlator-11.2-modified-debug.apk
           if-no-files-found: error
 
-      - name: Publish actual Winlator APK release
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: modified-apk
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations:
-            - Box64 0.4.5-1 UPC DynaCache + slow-time
-            - Host linker fix (Bionic before guest libc.so script)
-            - BOX64_LD_LIBRARY_PATH includes wine x86_64-unix (ntdll.so fix)
-            - Gladio transport opts (prefix slice, index cache, texture batch, gl_send)
-            - UPC, Documents provider, Roblox diagnostics
+            Built from committed source/ overlays on Bruno Silva Winlator v11.2.0.
+            Source of truth is the files under source/ on main — not ephemeral CI patches.
           files: artifacts/winlator-11.2-modified-debug.apk
