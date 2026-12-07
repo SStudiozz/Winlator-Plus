@@ -84,6 +84,31 @@ jobs:
               raise SystemExit('Box64 version replacement failed')
           PY
 
+      - name: Apply Roblox Studio launch provenance diagnostics
+        shell: bash
+        run: |
+          chmod +x apply-roblox-diagnostics.sh
+          ./apply-roblox-diagnostics.sh winlator-11.2-complete
+          grep -n "Launch provenance" \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+
+      - name: Enable UPC per-container Box64 DynaCache
+        shell: bash
+        run: |
+          chmod +x apply-upc-cache.sh
+          ./apply-upc-cache.sh winlator-11.2-complete
+          grep -n "BOX64_DYNACACHE_FOLDER" \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+
+      - name: Add Winlator Files sidebar storage provider
+        shell: bash
+        run: |
+          chmod +x apply-documents-provider.sh
+          ./apply-documents-provider.sh winlator-11.2-complete
+          grep -n "WinlatorDocumentsProvider" \
+            winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
+
       - name: Verify every Winlator-Plus source integration
         shell: bash
         run: |
@@ -111,31 +136,6 @@ jobs:
             exit 1
           fi
           echo 'Winlator-Plus source integrations verified.'
-
-      - name: Apply Roblox Studio launch provenance diagnostics
-        shell: bash
-        run: |
-          chmod +x apply-roblox-diagnostics.sh
-          ./apply-roblox-diagnostics.sh winlator-11.2-complete
-          grep -n "Launch provenance" \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
-
-      - name: Enable UPC per-container Box64 DynaCache
-        shell: bash
-        run: |
-          chmod +x apply-upc-cache.sh
-          ./apply-upc-cache.sh winlator-11.2-complete
-          grep -n "BOX64_DYNACACHE_FOLDER" \
-            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-
-      - name: Add Winlator Files sidebar storage provider
-        shell: bash
-        run: |
-          chmod +x apply-documents-provider.sh
-          ./apply-documents-provider.sh winlator-11.2-complete
-          grep -n "WinlatorDocumentsProvider" \
-            winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
 
       - name: Inject and verify UPC Box64 runtime
         env:
