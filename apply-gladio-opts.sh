@@ -7,14 +7,21 @@ src_root="${1:?source root required}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 gladio_src="$src_root/gladio"
-gladio_renderer="$src_root/app/app/src/main/cpp/gladiorenderer"
 
 test -d "$gladio_src/src" || { echo "Gladio submodule missing at $gladio_src"; exit 1; }
 
-# --- Client-side Gladio (command transport) ---
-install -m 644 "$script_dir/patches/gladio-main.c.new"   "$gladio_src/src/main.c"
-install -m 644 "$script_dir/patches/gladio-gl_calls.c.new" "$gladio_src/src/gl_calls.c"
-install -m 644 "$script_dir/patches/gladio.h.new"       "$gladio_src/include/gladio.h"
+# Prefer full-file replacements for main.c and gladio.h (stable, no fuzz issues).
+# Use a compact unified patch for the large gl_calls.c.
+install -m 644 "$script_dir/patches/gladio-main.c.new"    "$gladio_src/src/main.c"
+install -m 644 "$script_dir/patches/gladio.h.new"        "$gladio_src/include/gladio.h"
+
+if [[ -f "$script_dir/patches/gladio-gl_calls.c.new" ]]; then
+  install -m 644 "$script_dir/patches/gladio-gl_calls.c.new" "$gladio_src/src/gl_calls.c"
+elif [[ -f "$script_dir/patches/gladio-gl_calls.patch" ]]; then
+  patch -p1 -d "$gladio_src" < "$script_dir/patches/gladio-gl_calls.patch"
+else
+  echo "Missing gl_calls patch assets"; exit 1
+fi
 
 # Verify key markers landed
 grep -q 'hasUnboundClientAttribs' "$gladio_src/src/gl_calls.c" \

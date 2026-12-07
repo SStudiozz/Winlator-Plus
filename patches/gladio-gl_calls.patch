@@ -1,0 +1,40 @@
+--- a/src/gl_calls.c
++++ b/src/gl_calls.c
+@@ -1453,12 +1453,26 @@
+     GL_CALL_UNLOCK();
+ }
+ 
++
++static int hasUnboundClientAttribs(void) {
++    GLClientState* cs = currentGLContext->clientState;
++    for (int i = 0; i < cs->vao->maxEnabledAttribs; i++) {
++        if (cs->vao->attribs[i].state && cs->vao->attribs[i].pointer)
++            return 1;
++    }
++    return 0;
++}
++
+ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
+     GL_CALL_LOCK();
+     flushMappedPersistentBuffers(first, count, NULL, GL_NONE, 0);
+     ArrayBuffer_rewind(&outputBuffer);
+     ArrayBuffer_putInt(&outputBuffer, mode);
+-    ArrayBuffer_putInt(&outputBuffer, first);
++    /* When client-side unbound attribs are present, vertex data is sliced to
++       [first, first+count). Force first=0 on the wire so the server pointer
++       base matches the packed data. VBO-only draws keep original first. */
++    GLint wireFirst = hasUnboundClientAttribs() ? 0 : first;
++    ArrayBuffer_putInt(&outputBuffer, wireFirst);
+     ArrayBuffer_putInt(&outputBuffer, count);
+     writeUnboundVertexArrays(first, count, NULL, GL_NONE, 0);
+     gl_send(currentGLContext->serverRing, REQUEST_CODE_GL_DRAW_ARRAYS, outputBuffer.buffer, outputBuffer.size);
+@@ -1474,7 +1488,8 @@
+     flushMappedPersistentBuffers(first, count, NULL, GL_NONE, 0);
+     ArrayBuffer_rewind(&outputBuffer);
+     ArrayBuffer_putInt(&outputBuffer, mode);
+-    ArrayBuffer_putInt(&outputBuffer, first);
++    GLint wireFirst = hasUnboundClientAttribs() ? 0 : first;
++    ArrayBuffer_putInt(&outputBuffer, wireFirst);
+     ArrayBuffer_putInt(&outputBuffer, count);
+     ArrayBuffer_putInt(&outputBuffer, instancecount);
+     writeUnboundVertexArrays(first, count, NULL, GL_NONE, 0);
