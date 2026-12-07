@@ -109,6 +109,23 @@ jobs:
           grep -n "WinlatorDocumentsProvider" \
             winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
 
+      - name: Resolve duplicate imported FLAC packaging
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('winlator-11.2-complete/app/app/build.gradle')
+          text = path.read_text()
+          marker = "    packagingOptions {\n        jniLibs {\n            pickFirsts += ['lib/arm64-v8a/libFLAC.so']\n        }\n    }\n"
+          if 'lib/arm64-v8a/libFLAC.so' not in text:
+              anchor = "    lintOptions {\n"
+              if anchor not in text:
+                  raise SystemExit('Android build.gradle packaging insertion point not found')
+              text = text.replace(anchor, marker + "\n" + anchor, 1)
+              path.write_text(text)
+          PY
+          grep -n -A4 -B1 'lib/arm64-v8a/libFLAC.so' winlator-11.2-complete/app/app/build.gradle
+
       - name: Verify every Winlator-Plus source integration
         shell: bash
         run: |
