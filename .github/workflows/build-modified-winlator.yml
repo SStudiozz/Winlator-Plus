@@ -62,6 +62,16 @@ jobs:
           test -d source
           cp -a source/. winlator-11.2-complete/
 
+          if [ -f patches/gladio-main.c.new ]; then
+            install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
+            install -m 644 patches/gladio.h.new           winlator-11.2-complete/gladio/include/gladio.h
+            install -m 644 patches/gladio-gl_buffer.h.new winlator-11.2-complete/gladio/include/gl_buffer.h
+            install -m 644 patches/gladio-gl_buffer.c.new winlator-11.2-complete/gladio/src/gl_buffer.c
+          fi
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh
+          ./apply-gladio-opts.sh winlator-11.2-complete
+          ./apply-upc-cache.sh winlator-11.2-complete
+
           grep -q 'x86_64-unix' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WINEDLLPATH' \
@@ -162,6 +172,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from committed source/ overlays on Bruno Silva Winlator v11.2.0.
-            Source of truth is the files under source/ on main — not ephemeral CI patches.
+            Built from committed source/ on main (plus patches/ Gladio assets).
+            Edit files under source/ — that is the source of truth.
           files: artifacts/winlator-11.2-modified-debug.apk
