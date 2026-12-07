@@ -116,8 +116,33 @@ jobs:
           from pathlib import Path
           path = Path('winlator-11.2-complete/app/app/build.gradle')
           text = path.read_text()
-          marker = "    packagingOptions {\n        jniLibs {\n            pickFirsts += ['lib/arm64-v8a/libFLAC.so']\n        }\n    }\n"
-          if 'lib/arm64-v8a/libFLAC.so' not in text:
+          marker = """    packagingOptions {
+        jniLibs {
+            pickFirsts += [
+                'lib/arm64-v8a/libc++_shared.so',
+                'lib/arm64-v8a/libFLAC.so',
+                'lib/arm64-v8a/libfluidsynth.so',
+                'lib/arm64-v8a/libfluidsynth-assetloader.so',
+                'lib/arm64-v8a/libgio-2.0.so',
+                'lib/arm64-v8a/libglib-2.0.so',
+                'lib/arm64-v8a/libgmodule-2.0.so',
+                'lib/arm64-v8a/libgobject-2.0.so',
+                'lib/arm64-v8a/libgthread-2.0.so',
+                'lib/arm64-v8a/libinstpatch-1.0.so',
+                'lib/arm64-v8a/liboboe.so',
+                'lib/arm64-v8a/libogg.so',
+                'lib/arm64-v8a/libopus.so',
+                'lib/arm64-v8a/libpcre.so',
+                'lib/arm64-v8a/libpcreposix.so',
+                'lib/arm64-v8a/libsndfile.so',
+                'lib/arm64-v8a/libvorbis.so',
+                'lib/arm64-v8a/libvorbisenc.so',
+                'lib/arm64-v8a/libvorbisfile.so'
+            ]
+        }
+    }
+"""
+          if 'lib/arm64-v8a/libfluidsynth-assetloader.so' not in text:
               anchor = "    lintOptions {\n"
               if anchor not in text:
                   raise SystemExit('Android build.gradle packaging insertion point not found')
