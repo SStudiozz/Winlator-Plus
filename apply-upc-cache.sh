@@ -154,15 +154,13 @@ JAVA
 python3 - "$launcher" <<'PY'
 from pathlib import Path
 import sys
-p=Path(sys.argv[1]); s=p.read_text()
+p = Path(sys.argv[1])
+s = p.read_text()
 if 'import com.winlator.container.UPCManager;' not in s:
-    s=s.replace('import com.winlator.core.Callback;\n', 'import com.winlator.core.Callback;\nimport com.winlator.container.Container;\nimport com.winlator.container.UPCManager;\n')
-old='''        // Windows Qt applications running through Wine must use Qt's Windows'''
-new='''        // UPC: persist Box64 DynaCache per Wine container. Box64 validates the
-        // generated native code; Winlator supplies an isolated, user-sized store.
-        // XServerDisplayActivity activates the selected container at home/xuser.
-        // Resolve that symlink through the active RootFS so this component does
-        // not depend on a container accessor that is absent in Winlator 11.2.
+    s = s.replace('import com.winlator.core.Callback;\n', 'import com.winlator.core.Callback;\nimport com.winlator.container.UPCManager;\n', 1)
+marker = '        envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);'
+block = """        // UPC: isolate Box64 DynaCache under the active container rootfs.
+        // The active rootfs is linked to the selected container by Winlator.
         File upcCacheDir = UPCManager.getBox64Dir(rootFS);
         if (!upcCacheDir.isDirectory()) upcCacheDir.mkdirs();
         envVars.put("BOX64_DYNACACHE", "1");
@@ -171,91 +169,13 @@ new='''        // UPC: persist Box64 DynaCache per Wine container. Box64 validat
         envVars.put("BOX64_DYNACACHE_COMPRESS", "1");
         envVars.put("BOX64_DYNACACHE_MIN", "30");
 
-        // Windows Qt applications running through Wine must use Qt's Windows'''
-if old not in s: raise SystemExit('launcher insertion point not found')
-s=s.replace(old,new,1)
+""" + marker
+if 'BOX64_DYNACACHE_FOLDER' not in s:
+    if marker not in s:
+        raise SystemExit('upstream shared-memory marker not found')
+    s = s.replace(marker, block, 1)
 p.write_text(s)
 PY
 
-python3 - "$layout" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-needle='''                    <TextView\n                        style="@style/FieldSetLabel"\n                        android:text="@string/box64" />\n                </FrameLayout>'''
-replacement='''                    <TextView\n                        style="@style/FieldSetLabel"\n                        android:text="@string/box64" />\n                </FrameLayout>\n\n                <FrameLayout\n                    android:layout_width="match_parent"\n                    android:layout_height="wrap_content"\n                    android:layout_marginTop="8dp">\n                    <LinearLayout style="@style/FieldSet">\n                        <TextView\n                            android:layout_width="wrap_content"\n                            android:layout_height="wrap_content"\n                            android:text="@string/upc_cache_limit" />\n                        <EditText\n                            style="@style/EditText"\n                            android:id="@+id/ETUPCCacheLimit"\n                            android:layout_width="match_parent"\n                            android:layout_height="wrap_content"\n                            android:inputType="number" />\n                        <TextView\n                            android:layout_width="wrap_content"\n                            android:layout_height="wrap_content"\n                            android:text="@string/upc_cache_limit_hint" />\n                        <Button\n                            style="@style/ButtonNeutral"\n                            android:id="@+id/BTUPCClearCache"\n                            android:layout_width="match_parent"\n                            android:layout_height="wrap_content"\n                            android:text="@string/upc_clear_cache" />\n                    </LinearLayout>\n                    <TextView\n                        style="@style/FieldSetLabel"\n                        android:text="@string/upc" />\n                </FrameLayout>'''
-if needle not in s: raise SystemExit('layout insertion point not found')
-s=s.replace(needle,replacement,1)
-p.write_text(s)
-PY
-
-python3 - "$strings" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-needle='''    <string name="enable_box64_dynacache">Enable Box64 dynamic cache</string>'''
-replacement='''    <string name="enable_box64_dynacache">Enable Box64 dynamic cache</string>
-    <string name="upc">UPC</string>
-    <string name="upc_cache_limit">Box64 cache limit MB</string>
-    <string name="upc_cache_limit_hint">Use 1 to 2560 MB</string>
-    <string name="upc_clear_cache">Clear UPC cache</string>
-    <string name="upc_cache_limit_invalid">Use a cache limit from 1 to 2560 MB</string>
-    <string name="upc_cache_limit_storage">The cache limit is larger than available storage</string>
-    <string name="upc_cache_clear_failed">The UPC cache could not be cleared</string>
-    <string name="upc_cache_incompatible">These settings require clearing the existing UPC cache before saving</string>
-    <string name="upc_clear_and_save">Clear cache and save</string>
-    <string name="upc_dont_save">Do not save</string>'''
-if needle not in s: raise SystemExit('strings insertion point not found')
-s=s.replace(needle,replacement,1)
-p.write_text(s)
-PY
-
-python3 - "$detail" <<'PY'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1]); s=p.read_text()
-# imports
-if 'import com.winlator.container.UPCManager;' not in s:
-    s=s.replace('import com.winlator.container.GraphicsDrivers;\n', 'import com.winlator.container.GraphicsDrivers;\nimport com.winlator.container.UPCManager;\n')
-# load/cache clear controls
-needle='''        final EditText etAllocatorArenaMax = view.findViewById(R.id.ETAllocatorArenaMax);\n        etAllocatorArenaMax.setText(isEditMode() ? container.getExtra("allocatorArenaMax") : "");'''
-replacement='''        final EditText etAllocatorArenaMax = view.findViewById(R.id.ETAllocatorArenaMax);\n        etAllocatorArenaMax.setText(isEditMode() ? container.getExtra("allocatorArenaMax") : "");\n        final EditText etUPCCacheLimit = view.findViewById(R.id.ETUPCCacheLimit);\n        etUPCCacheLimit.setText(String.valueOf(isEditMode() ? UPCManager.getCacheLimitMB(container) : UPCManager.DEFAULT_CACHE_LIMIT_MB));\n        view.findViewById(R.id.BTUPCClearCache).setOnClickListener((button) -> {\n            if (!isEditMode()) return;\n            ContentDialog.confirm(context, R.string.upc_cache_incompatible, () -> {\n                if (UPCManager.clearCache(container)) AppUtils.showToast(context, R.string.clear_cache);\n                else AppUtils.showToast(context, R.string.upc_cache_clear_failed);\n            });\n        });'''
-if needle not in s: raise SystemExit('detail load insertion point not found')
-s=s.replace(needle,replacement,1)
-# collect and validate limit after game priority
-needle='''                String gameResourcePriority = String.valueOf(sGameResourcePriority.getSelectedItemPosition());\n\n                if (isEditMode()) {'''
-replacement='''                String gameResourcePriority = String.valueOf(sGameResourcePriority.getSelectedItemPosition());\n                final int upcCacheLimitMB;\n                try { upcCacheLimitMB = Integer.parseInt(etUPCCacheLimit.getText().toString().trim()); }\n                catch (NumberFormatException e) { AppUtils.showToast(context, R.string.upc_cache_limit_invalid); return; }\n                if (upcCacheLimitMB < UPCManager.MIN_CACHE_LIMIT_MB || upcCacheLimitMB > UPCManager.MAX_CACHE_LIMIT_MB) {\n                    AppUtils.showToast(context, R.string.upc_cache_limit_invalid); return;\n                }\n                File storageProbe = isEditMode() ? container.getRootDir() : getActivity().getFilesDir();\n                if (UPCManager.availableMB(storageProbe) < upcCacheLimitMB) {\n                    AppUtils.showToast(context, R.string.upc_cache_limit_storage); return;\n                }\n\n                final String candidateFingerprint = UPCManager.fingerprintFor(graphicsDriver, graphicsDriverConfig, dxwrapper, dxwrapperConfig,\n                        isEditMode() ? container.getWineVersion() : WineInfo.MAIN_WINE_INFO.identifier(), cpuList, cpuListWoW64, box64Preset,\n                        envVars, wincomponents, box64LaunchFlags);\n                Runnable applyChanges = () -> {\n                    try {\n                if (isEditMode()) {'''
-if needle not in s: raise SystemExit('detail save insertion point not found')
-s=s.replace(needle,replacement,1)
-# existing save add cache limit/fingerprint
-needle='''                    container.putExtra("allocatorArenaMax", !allocatorArenaMax.isEmpty() ? allocatorArenaMax : null);\n                    container.putExtra("gameResourcePriority", gameResourcePriority);\n                    container.saveData();'''
-replacement='''                    container.putExtra("allocatorArenaMax", !allocatorArenaMax.isEmpty() ? allocatorArenaMax : null);\n                    container.putExtra("gameResourcePriority", gameResourcePriority);\n                    UPCManager.setCacheLimitMB(container, upcCacheLimitMB);\n                    UPCManager.saveFingerprint(container);\n                    container.saveData();'''
-if needle not in s: raise SystemExit('existing save insertion point not found')
-s=s.replace(needle,replacement,1)
-# new data cache limit
-needle='''                    data.put("gameResourcePriority", gameResourcePriority);\n\n                    if (wineInfos.size() > 1) {'''
-replacement='''                    data.put("gameResourcePriority", gameResourcePriority);\n                    org.json.JSONObject upcExtras = new org.json.JSONObject();\n                    upcExtras.put("upcCacheLimitMB", upcCacheLimitMB);\n                    data.put("extraData", upcExtras);\n\n                    if (wineInfos.size() > 1) {'''
-if needle not in s: raise SystemExit('new data insertion point not found')
-s=s.replace(needle,replacement,1)
-# after created callback save fingerprint
-needle='''                            this.container = container;\n                            saveWineRegistryKeys(view);'''
-replacement='''                            this.container = container;\n                            UPCManager.saveFingerprint(container);\n                            container.saveData();\n                            saveWineRegistryKeys(view);'''
-if needle not in s: raise SystemExit('new callback insertion point not found')
-s=s.replace(needle,replacement,1)
-# close lambda and gate before catch
-needle='''                }\n            }\n            catch (JSONException e) {}'''
-replacement='''                }\n                    }\n                    catch (JSONException e) {}\n                };\n                if (isEditMode() && UPCManager.cacheAffectingChanged(container, candidateFingerprint) && UPCManager.hasCacheData(container)) {\n                    ContentDialog.showSelectionList(context, R.string.upc_cache_incompatible,\n                            new String[]{getString(R.string.upc_clear_and_save), getString(R.string.upc_dont_save)}, false, (positions) -> {\n                                if (!positions.isEmpty() && positions.get(0) == 0) {\n                                    if (UPCManager.clearCache(container)) applyChanges.run();\n                                    else AppUtils.showToast(context, R.string.upc_cache_clear_failed);\n                                }\n                            });\n                }\n                else applyChanges.run();'''
-if needle not in s: raise SystemExit('detail lambda close insertion point not found')
-s=s.replace(needle,replacement,1)
-# The original listener wrapped JSON writes in an outer try/catch. Those writes
-# now execute inside applyChanges, whose handler is already generated above.
-s=s.replace("view.findViewById(R.id.BTConfirm).setOnClickListener((v) -> {\n            try {\n", "view.findViewById(R.id.BTConfirm).setOnClickListener((v) -> {\n", 1)
-p.write_text(s)
-PY
-
-# Ensure the patch has all expected symbols and no accidental tabs.
 grep -q 'BOX64_DYNACACHE_FOLDER' "$launcher"
-grep -q 'ETUPCCacheLimit' "$layout"
-grep -q 'cacheAffectingChanged' "$detail"
-grep -q 'class UPCManager' "$java_root/container/UPCManager.java"
-! grep -RIn $'\t' "$java_root/container/UPCManager.java" "$detail" "$launcher" "$layout"
-echo "Applied full UPC cache controls to $root"
+grep -q 'UPCManager' "$launcher"

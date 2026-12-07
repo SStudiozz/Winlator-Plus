@@ -4,7 +4,7 @@ A practical, performance-focused **Winlator derivative** for Android devices, wi
 
 Winlator-Plus is based on the original [Winlator project by Bruno Silva (`brunodev85` / BrunoSX)](https://github.com/brunodev85/winlator) and its contributors. This repository credits the upstream author and does not claim ownership of Winlator. See [UPSTREAM.md](UPSTREAM.md) for attribution and licensing details.
 
-> **Status:** Active development. The repository contains the build metadata, patch set, and CI workflows. The complete Android source is consumed as a release asset during CI because it is too large for this repository.
+> **Status:** Active development. The repository contains the build metadata, patch set, and CI workflows. CI clones the credited upstream Winlator 11.2.0 source and applies the documented changes.
 
 ## What is included
 
@@ -37,12 +37,11 @@ The project does **not** claim universal frame generation, global shader strippi
 
 The normal build is performed through GitHub Actions:
 
-1. Publish the complete Winlator 11.2 source archive as the repository's configured `source-v2` release asset.
-2. Run **Build Box64 0.4.5-1 UPC Slow-Time Runtime**.
-3. After the Box64 runtime asset is published, run **Build Modified Winlator APK**.
-4. Download the APK from the workflow artifact or the generated prerelease.
+1. Run **Build Box64 0.4.5-1 UPC Slow-Time Runtime**.
+2. After the Box64 runtime asset is published, run **Build Modified Winlator APK**.
+3. Download the APK from the workflow artifact or the generated prerelease.
 
-The workflows perform checks for the actual Box64 version, DynaCache and slow-time strings, the Android startup wrapper, and the absence of the stale `box64-0.4.4.tzst` asset name.
+The APK workflow clones Bruno Silva’s public `v11.2.0` Winlator source with its submodules. It then applies the Winlator-Plus integrations and checks the actual Box64 version, DynaCache and slow-time strings, the Android startup wrapper, and the absence of the stale `box64-0.4.4.tzst` asset name.
 
 ## Testing priority
 

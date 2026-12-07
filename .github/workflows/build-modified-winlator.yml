@@ -7,8 +7,7 @@ permissions:
   contents: write
 
 env:
-  SOURCE_RELEASE_TAG: source-v2
-  SOURCE_ARCHIVE: winlator-11.2-xinputfix-source.tar.zst
+  UPSTREAM_WINLATOR_TAG: v11.2.0
   BOX64_RELEASE_TAG: box64-upc-v1
   BOX64_ASSET: box64-0.4.5-1-upc-slowtime.tzst
   JAVA_VERSION: '17'
@@ -46,26 +45,20 @@ jobs:
             "ndk;${ANDROID_NDK}" \
             "cmake;${CMAKE_VERSION}"
 
-      - name: Download the complete modified Winlator source release asset
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Clone credited upstream Winlator 11.2 source
         shell: bash
         run: |
-          mkdir -p source
-          gh release download "${SOURCE_RELEASE_TAG}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --pattern "${SOURCE_ARCHIVE}" \
-            --dir source
-          test -s "source/${SOURCE_ARCHIVE}"
-          sha256sum "source/${SOURCE_ARCHIVE}"
+          git clone --branch "${UPSTREAM_WINLATOR_TAG}" --depth 1 --recurse-submodules \
+            https://github.com/brunodev85/winlator.git winlator-upstream
+          test -f winlator-upstream/app/gradlew
+          test -f winlator-upstream/app/app/src/main/java/com/winlator/core/DefaultVersion.java
 
-      - name: Extract the complete Winlator source
+      - name: Prepare the complete upstream source tree
         shell: bash
         run: |
-          tar --zstd -xf "source/${SOURCE_ARCHIVE}"
-          test -f winlator-11.2-complete/app/gradlew
+          mv winlator-upstream winlator-11.2-complete
+          chmod +x winlator-11.2-complete/app/gradlew
           test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/widget/TouchpadView.java
-          test -f winlator-11.2-complete/.github/workflows/build-apk.yml
 
       - name: Apply Box64 0.4.5-1 runtime identity and migration
         shell: bash
