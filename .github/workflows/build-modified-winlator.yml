@@ -91,7 +91,7 @@ jobs:
           grep -q '0.4.5-1-upc-slowtime' "$root/java/com/winlator/core/DefaultVersion.java"
           grep -q 'Migrate the old APK' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
           grep -q 'Launch provenance:' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
-          grep -q 'Launch provenance:' "$root/java/com/winlator/XServerDisplayActivity.java"
+          grep -q 'Guest launch provenance:' "$root/java/com/winlator/XServerDisplayActivity.java"
           grep -q 'BOX64_DYNACACHE_FOLDER' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
           grep -q 'UPCManager' "$root/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java"
           grep -q 'com.winlator.storage.WinlatorDocumentsProvider' "$root/AndroidManifest.xml"
