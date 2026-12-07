@@ -146,28 +146,12 @@ jobs:
           sha256sum \
             "winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}"
 
-      - name: Use direct Gradle distribution endpoint
-        shell: bash
-        run: |
-          if command -v gradle >/dev/null 2>&1; then
-            echo "Using runner Gradle: $(command -v gradle)"
-            gradle --version
-          else
-            gradle_version=8.14.5
-            curl --fail --location --retry 10 --retry-all-errors --retry-delay 8 \
-              --connect-timeout 30 \
-              "https://services.gradle.org/distributions/gradle-${gradle_version}-bin.zip" \
-              --output "$RUNNER_TEMP/gradle.zip"
-            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-            echo "$RUNNER_TEMP/gradle-${gradle_version}/bin" >> "$GITHUB_PATH"
-            "$RUNNER_TEMP/gradle-${gradle_version}/bin/gradle" --version
-          fi
-
       - name: Build the actual modified Winlator source
         working-directory: winlator-11.2-complete/app
         shell: bash
         run: |
-          gradle --no-daemon --stacktrace :app:assembleDebug
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Verify and package the actual Winlator APK
         shell: bash
@@ -192,5 +176,5 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from the modified Winlator 11.2 source archive stored in release `source-v2`, with Roblox Studio launch provenance diagnostics applied during CI.
+            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations applied during CI. The bundled Box64 runtime is the published 0.4.5-1 UPC DynaCache and slow-time build.
           files: artifacts/winlator-11.2-modified-debug.apk
