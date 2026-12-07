@@ -122,8 +122,11 @@ jobs:
           ./apply-upc-cache.sh winlator-11.2-complete
           grep -n "BOX64_DYNACACHE_FOLDER" \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          # Verify Box64 host linker fix (Android Bionic before guest GNU ld script)
           grep -n '/system/lib64:/system/lib:' \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -n 'x86_64-unix' \
+            winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -n 'WINEDLLPATH' \
             winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
 
       - name: Add Winlator Files sidebar storage provider
@@ -133,6 +136,19 @@ jobs:
           ./apply-documents-provider.sh winlator-11.2-complete
           grep -n "WinlatorDocumentsProvider" \
             winlator-11.2-complete/app/app/src/main/AndroidManifest.xml
+
+      - name: Apply Gladio command-transport optimizations
+        shell: bash
+        run: |
+          chmod +x apply-gladio-opts.sh
+          ./apply-gladio-opts.sh winlator-11.2-complete
+          grep -n "hasUnboundClientAttribs\|packFromMin\|Single-transaction\|idxCacheValid\|Batch metadata" \
+            winlator-11.2-complete/gladio/src/gl_calls.c \
+            winlator-11.2-complete/gladio/src/main.c \
+            winlator-11.2-complete/gladio/include/gladio.h \
+            winlator-11.2-complete/gladio/include/gl_buffer.h || true
+          grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
+            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
 
       - name: Resolve duplicate imported FLAC packaging
         shell: bash
@@ -291,5 +307,10 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations applied during CI. The bundled Box64 runtime is the published 0.4.5-1 UPC DynaCache and slow-time build. Includes the Box64 host linker fix so Android resolves Bionic before the guest GNU ld script.
+            Built from Bruno Silva's public Winlator v11.2.0 source with Winlator-Plus integrations:
+            - Box64 0.4.5-1 UPC DynaCache + slow-time
+            - Host linker fix (Bionic before guest libc.so script)
+            - BOX64_LD_LIBRARY_PATH includes wine x86_64-unix (ntdll.so fix)
+            - Gladio transport opts (prefix slice, index cache, texture batch, gl_send)
+            - UPC, Documents provider, Roblox diagnostics
           files: artifacts/winlator-11.2-modified-debug.apk
