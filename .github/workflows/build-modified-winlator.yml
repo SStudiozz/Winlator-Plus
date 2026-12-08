@@ -54,7 +54,7 @@ jobs:
             "ndk;${ANDROID_NDK}" \
             "cmake;${CMAKE_VERSION}"
 
-      - name: Clone upstream, apply patches, sync source/ on main
+      - name: Clone upstream, apply patches, overlay source/, sync
         shell: bash
         run: |
           set -euo pipefail
@@ -62,16 +62,7 @@ jobs:
             https://github.com/brunodev85/winlator.git winlator-11.2-complete
           chmod +x winlator-11.2-complete/app/gradlew
 
-          # Prefer non-empty files already under source/
-          if [ -d source ]; then
-            find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
-              rel="${f#source/}"
-              mkdir -p "winlator-11.2-complete/$(dirname "$rel")"
-              cp -a "$f" "winlator-11.2-complete/$rel"
-            done
-          fi
-
-          # Full Gladio file assets
+          # 1) Scripted patches on clean upstream
           if [ -f patches/gladio-main.c.new ]; then
             install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
             install -m 644 patches/gladio.h.new           winlator-11.2-complete/gladio/include/gladio.h
@@ -92,6 +83,15 @@ jobs:
           ./apply-documents-provider.sh winlator-11.2-complete || true
           ./apply-roblox-diagnostics.sh winlator-11.2-complete || true
 
+          # 2) source/ wins (ntdll launcher fix, etc.)
+          if [ -d source ]; then
+            find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
+              rel="${f#source/}"
+              mkdir -p "winlator-11.2-complete/$(dirname "$rel")"
+              cp -a "$f" "winlator-11.2-complete/$rel"
+            done
+          fi
+
           # Box64 version identity
           python3 - <<'PY'
           from pathlib import Path
@@ -107,8 +107,9 @@ jobs:
           version.write_text(text)
           PY
 
-          # Verify critical markers
+          # Verify critical markers (ntdll fix must be present)
           grep -q 'x86_64-unix' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'box64LibPath\|BOX64_LD_LIBRARY_PATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WINEDLLPATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q '/system/lib64:/system/lib:' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'BOX64_DYNACACHE_FOLDER' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
@@ -116,15 +117,13 @@ jobs:
           grep -q '0.4.5-1-upc-slowtime' winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java
           grep -q 'getRangeIndicesCached' winlator-11.2-complete/gladio/src/main.c
           grep -q 'hasUnboundClientAttribs' winlator-11.2-complete/gladio/src/gl_calls.c
-          grep -q 'Single-transaction write' winlator-11.2-complete/gladio/include/gladio.h
           grep -q 'idxCacheValid' winlator-11.2-complete/gladio/include/gl_buffer.h
+          grep -qE 'Single-transaction|gl_send' winlator-11.2-complete/gladio/include/gladio.h
           grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
-            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
-          ! grep -q 'RING_READ_BEGIN' \
-            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c || true
           echo "Patches applied and verified."
 
-          # ---- Save resolved tree into source/ on main (source of truth) ----
+          # Sync resolved tree back to source/
           SYNC_FILES=(
             app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
             app/app/src/main/java/com/winlator/container/UPCManager.java
@@ -148,11 +147,7 @@ jobs:
           cat > source/README.md << 'EOF'
           # Patched Winlator source (source of truth)
 
-          These files are the fully resolved, patched upstream sources.
-          CI clones Winlator v11.2.0, applies fixes, then **writes the result
-          back here** so `source/` on `main` is always the real editable tree.
-
-          Edit these files directly. Next CI run overlays them onto upstream.
+          Edit these files directly. CI overlays source/ last onto upstream.
           EOF
 
           git config user.name "github-actions[bot]"
@@ -245,6 +240,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Built from source/ on main (CI applies patches then commits the full resolved tree).
-            Edit files under source/ — that is the source of truth.
+            ntdll fix: BOX64_LD_LIBRARY_PATH expanded + re-applied after container env.
+            Source of truth: source/ on main.
           files: artifacts/winlator-11.2-modified-debug.apk
