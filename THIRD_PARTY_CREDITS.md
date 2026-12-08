@@ -18,6 +18,15 @@
 - **Copyright:** © Microsoft Corporation
 - **Redistribution:** Under the Microsoft Visual C++ Redistributable license, for running Windows applications on Wine/Winlator
 
+## Google ANGLE (ANGLE Vulkan renderer)
+
+- **What:** OpenGL ES on Vulkan (`libEGL_angle`, `libGLESv2_angle`, `libGLESv1_CM_angle`, `libfeature_support_angle`)
+- **Project:** https://github.com/google/angle
+- **Winlator package:** `graphics_driver/angle-2.1.tzst` → rootfs `usr/lib/angle/`
+- **Backend:** `ANGLE_DEFAULT_PLATFORM=vulkan` using the selected Vulkan ICD (Turnip / system)
+- **Prebuilt packaging:** Community angle-android aarch64 builds (e.g. Termux / ar37-rs packaging)
+- **License:** BSD-style (ANGLE / Chromium third-party notices)
+
 ## Upstream Winlator / Wine / Box64
 
 See the main project README and upstream licenses for Wine, Box64, DXVK, VKD3D, and Winlator.
