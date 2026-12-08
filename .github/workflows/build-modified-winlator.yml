@@ -10,6 +10,9 @@ permissions:
 
 env:
   UPSTREAM_WINLATOR_TAG: v11.2.0
+  # UPC box64-0.4.5-1 is DISABLED: its libc wrappers fail ntdll reloc
+  # (__errno_location, __xpg_basename, shm_open). Use stock 0.4.0 until fixed.
+  USE_UPC_BOX64: '0'
   BOX64_RELEASE_TAG: box64-upc-v1
   BOX64_ASSET: box64-0.4.5-1-upc-slowtime.tzst
   JAVA_VERSION: '17'
@@ -62,7 +65,6 @@ jobs:
             https://github.com/brunodev85/winlator.git winlator-11.2-complete
           chmod +x winlator-11.2-complete/app/gradlew
 
-          # 1) Scripted patches on clean upstream
           if [ -f patches/gladio-main.c.new ]; then
             install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
             install -m 644 patches/gladio.h.new           winlator-11.2-complete/gladio/include/gladio.h
@@ -83,7 +85,7 @@ jobs:
           ./apply-documents-provider.sh winlator-11.2-complete || true
           ./apply-roblox-diagnostics.sh winlator-11.2-complete || true
 
-          # 2) source/ wins (ntdll launcher fix, etc.)
+          # source/ wins (ntdll absolute wine path, etc.)
           if [ -d source ]; then
             find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
               rel="${f#source/}"
@@ -92,38 +94,45 @@ jobs:
             done
           fi
 
-          # Box64 version identity
+          # Keep stock BOX64 version (0.4.0) — UPC binary is broken for wine
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import re, os
           version = Path('winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java')
           text = version.read_text()
-          text, n = re.subn(
-              r'public static final String BOX64 = "[^"]+";',
-              'public static final String BOX64 = "0.4.5-1-upc-slowtime";',
-              text, count=1)
-          if n != 1:
-              raise SystemExit('BOX64 version line not found')
-          version.write_text(text)
+          if os.environ.get('USE_UPC_BOX64') == '1':
+              text, n = re.subn(
+                  r'public static final String BOX64 = "[^"]+";',
+                  'public static final String BOX64 = "0.4.5-1-upc-slowtime";',
+                  text, count=1)
+              if n != 1:
+                  raise SystemExit('BOX64 version line not found')
+              version.write_text(text)
+              print('DefaultVersion.BOX64 -> 0.4.5-1-upc-slowtime')
+          else:
+              # force stock
+              text, n = re.subn(
+                  r'public static final String BOX64 = "[^"]+";',
+                  'public static final String BOX64 = "0.4.0";',
+                  text, count=1)
+              if n != 1:
+                  raise SystemExit('BOX64 version line not found')
+              version.write_text(text)
+              print('DefaultVersion.BOX64 -> 0.4.0 (stock, UPC disabled)')
           PY
 
-          # Verify critical markers (ntdll fix must be present)
           grep -q 'x86_64-unix' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'box64LibPath\|BOX64_LD_LIBRARY_PATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WINEDLLPATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q '/system/lib64:/system/lib:' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'BOX64_DYNACACHE_FOLDER' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/container/UPCManager.java
-          grep -q '0.4.5-1-upc-slowtime' winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java
           grep -q 'getRangeIndicesCached' winlator-11.2-complete/gladio/src/main.c
           grep -q 'hasUnboundClientAttribs' winlator-11.2-complete/gladio/src/gl_calls.c
           grep -q 'idxCacheValid' winlator-11.2-complete/gladio/include/gl_buffer.h
           grep -qE 'Single-transaction|gl_send' winlator-11.2-complete/gladio/include/gladio.h
-          grep -q 'ArrayBuffer_getBytes(&context->inputBuffer, imageSize)' \
-            winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c || true
           echo "Patches applied and verified."
 
-          # Sync resolved tree back to source/
           SYNC_FILES=(
             app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
             app/app/src/main/java/com/winlator/container/UPCManager.java
@@ -146,7 +155,6 @@ jobs:
           done
           cat > source/README.md << 'EOF'
           # Patched Winlator source (source of truth)
-
           Edit these files directly. CI overlays source/ last onto upstream.
           EOF
 
@@ -186,7 +194,8 @@ jobs:
           print("FLAC packaging OK")
           PY
 
-      - name: Inject UPC Box64 runtime
+      - name: Inject UPC Box64 runtime (optional)
+        if: env.USE_UPC_BOX64 == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -196,12 +205,20 @@ jobs:
             --pattern "${BOX64_ASSET}" \
             --dir /tmp
           test -s "/tmp/${BOX64_ASSET}"
+          mkdir -p winlator-11.2-complete/app/app/src/main/assets/box64
           cp "/tmp/${BOX64_ASSET}" \
             winlator-11.2-complete/app/app/src/main/assets/box64/${BOX64_ASSET}
           tar --zstd -xOf "/tmp/${BOX64_ASSET}" ./usr/local/bin/box64 > /tmp/box64
           strings /tmp/box64 | grep -q 'BOX64_DYNACACHE_FOLDER'
           strings /tmp/box64 | grep -q 'BOX64_SLOWTIME_FILE'
           strings /tmp/box64 | grep -q 'my___libc_start_main'
+
+      - name: Verify stock Box64 asset present
+        if: env.USE_UPC_BOX64 != '1'
+        shell: bash
+        run: |
+          test -s winlator-11.2-complete/app/app/src/main/assets/box64/box64-0.4.0.tzst
+          echo "Using stock box64-0.4.0.tzst (UPC disabled — broken libc wrappers)"
 
       - name: Build modified Winlator APK
         working-directory: winlator-11.2-complete/app
@@ -240,6 +257,7 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            ntdll fix: BOX64_LD_LIBRARY_PATH expanded + re-applied after container env.
-            Source of truth: source/ on main.
+            Stock Box64 0.4.0 (UPC box64 disabled — broken ntdll libc wrappers).
+            Absolute wine path + ntdll symlink + expanded BOX64_LD_LIBRARY_PATH.
+            Gladio opts + UPC env wiring retained for when Box64 is fixed.
           files: artifacts/winlator-11.2-modified-debug.apk
