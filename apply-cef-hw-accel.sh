@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # CEF hardware WebGL via Box64 (BOX64_INPROCESSGPU, BOX64_INSERT_ARGS, BOX64_NOSANDBOX)
-# + diagnostic logging. Does not globally ban SwiftShader.
 set -euo pipefail
-root="${1:?usage: $0 <winlator-root>}"
+root="$(cd "${1:?usage: $0 <winlator-root>}" && pwd)"
 java="$root/app/app/src/main/java/com/winlator"
 assets="$root/app/app/src/main/assets"
 box64rc="$assets/box64/default.box64rc"
@@ -15,10 +14,6 @@ if [ -f "$box64rc" ] && ! grep -q 'WINLATOR_CEF_HW_ACCEL' "$box64rc"; then
   cat >> "$box64rc" << EOF
 
 # --- WINLATOR_CEF_HW_ACCEL ---
-# Box64-native: BOX64_INPROCESSGPU, BOX64_NOSANDBOX, BOX64_INSERT_ARGS (see box64 USAGE.md)
-# LIBGL_ALWAYS_SOFTWARE=0 -> host GL/ANGLE/Zink, not softpipe.
-# SwiftShader not banned globally.
-
 [libcef.dll]
 BOX64_DYNAREC_STRONGMEM=1
 BOX64_DYNAREC_SAFEFLAGS=2
@@ -119,7 +114,7 @@ method = r"""
         String noSs = envVars.get("WINLATOR_CEF_NO_SWIFTSHADER");
         if ("1".equals(noSs) || "true".equalsIgnoreCase(noSs)) {
             gpuArgs += " --disable-software-rasterizer";
-            android.util.Log.w("WinlatorCEF", "SwiftShader banned (WINLATOR_CEF_NO_SWIFTSHADER); WebGL fails if HW GL fails");
+            android.util.Log.w("WinlatorCEF", "SwiftShader banned (WINLATOR_CEF_NO_SWIFTSHADER)");
         }
 
         if (!envVars.has("BOX64_INSERT_ARGS") || envVars.get("BOX64_INSERT_ARGS").isEmpty()) {
@@ -163,9 +158,26 @@ method = r"""
 """
 idx = t.rfind("\n}")
 t = t[:idx] + "\n" + method + "\n}\n"
-needle = 'String command = rootDir+"/usr/local/bin/box64 "+guestExecutable;'
-if needle not in t:
-    raise SystemExit("command line not found")
+needles = [
+    'String command = rootDir+"/usr/local/bin/box64 "+guestExecutable;',
+    'String command = rootDir + "/usr/local/bin/box64 " + guestExecutable;',
+]
+needle = next((n for n in needles if n in t), None)
+if needle is None:
+    marker = 'ProcessHelper.exec('
+    if marker in t:
+        t = t.replace(
+            marker,
+            "applyCefHardwareAccelerationEnv(envVars, guestExecutable);\n"
+            "        logCefAndRendererDiagnostics(envVars, guestExecutable);\n"
+            "        " + marker,
+            1)
+        p.write_text(t)
+        print("Launcher: CEF HW via ProcessHelper.exec")
+        raise SystemExit(0)
+    p.write_text(t)
+    print("WARN: command line not found; CEF methods added without call site")
+    raise SystemExit(0)
 t = t.replace(
     needle,
     "applyCefHardwareAccelerationEnv(envVars, guestExecutable);\n"
@@ -191,7 +203,7 @@ method = r"""
         String gl = graphicsDriver != null && graphicsDriver.length > 1 ? graphicsDriver[1] : "?";
         String dx = dxwrapper != null ? dxwrapper : "?";
         String msg = "graphics backend vulkan=" + vk + " opengl=" + gl + " dxwrapper=" + dx
-                + " | CEF WebGL uses this OpenGL path (zink=GL-on-Vulkan, angle=GLES-on-Vulkan, gladio=native)";
+                + " | CEF WebGL uses this OpenGL path";
         android.util.Log.i("WinlatorDiag", msg);
         System.err.println("[WinlatorDiag] " + msg);
     }
