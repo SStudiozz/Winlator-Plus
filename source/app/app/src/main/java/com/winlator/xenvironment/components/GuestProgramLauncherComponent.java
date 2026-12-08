@@ -46,6 +46,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             stop();
             Log.i(TAG, "========== CONTAINER START ==========");
             extractBox64File();
+            ensureWineGeckoOnRootFS();
             copyDefaultBox64RCFile();
             pid = execGuestProgram();
             Log.i(TAG, "========== SPAWNED pid=" + pid + " ==========");
@@ -283,4 +284,30 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             }
         }
     }
+
+    private void ensureWineGeckoOnRootFS() {
+        try {
+            File rootDir = environment.getRootFS().getRootDir();
+            File geckoDir = new File(rootDir, "usr/share/wine/gecko");
+            if (!geckoDir.isDirectory()) geckoDir.mkdirs();
+            Context context = environment.getContext();
+            for (String name : new String[] {
+                    "wine-gecko-2.47.4-x86.msi", "wine-gecko-2.47.4-x86_64.msi"}) {
+                File dest = new File(geckoDir, name);
+                if (dest.isFile() && dest.length() > 1024L) continue;
+                try (java.io.InputStream in = context.getAssets().open("wine_addons/" + name);
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(dest)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                    Log.i(TAG, "Seeded Wine Gecko: " + dest.getPath());
+                } catch (Exception e) {
+                    Log.w(TAG, "Gecko seed " + name + ": " + e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureWineGeckoOnRootFS: " + e.getMessage());
+        }
+    }
+
 }
