@@ -1,53 +1,67 @@
 #!/usr/bin/env bash
 # Integrate Google ANGLE (Vulkan backend) as OpenGL renderer "ANGLE Vulkan".
-# Preserves Zink, VirGL, Gladio, Turnip, Vortek.
-set -uo pipefail
-set -e
-root="${1:?usage: $0 <winlator-root>}"
+set -euo pipefail
+
+# Resolve absolute paths FIRST (critical: later cd must not break relative targets)
+root="$(cd "${1:?usage: $0 <winlator-root>}" && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 java="$root/app/app/src/main/java/com/winlator"
 gd="$java/container/GraphicsDrivers.java"
 dv="$java/core/DefaultVersion.java"
 xs="$java/XServerDisplayActivity.java"
 assets_gd="$root/app/app/src/main/assets/graphics_driver"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$assets_gd"
+assets_gd="$(cd "$assets_gd" && pwd)"
 
 ANGLE_VER=2.1
 ANGLE_ASSET="$assets_gd/angle-${ANGLE_VER}.tzst"
+
 if [ -s "$ANGLE_ASSET" ]; then
-  echo "ANGLE asset present"
+  echo "ANGLE asset present: $ANGLE_ASSET ($(wc -c <"$ANGLE_ASSET") bytes)"
 elif [ -s "$script_dir/patches/angle-${ANGLE_VER}.tzst" ]; then
   cp -a "$script_dir/patches/angle-${ANGLE_VER}.tzst" "$ANGLE_ASSET"
+  echo "Installed ANGLE from patches/ -> $ANGLE_ASSET"
 else
   echo "Building ANGLE package from angle-android minimal deb..."
-  work=/tmp/angle-winlator-build
-  rm -rf "$work" && mkdir -p "$work"
-  deb=/tmp/angle-android-min.deb
+  work="/tmp/angle-winlator-build-$$"
+  rm -rf "$work"
+  mkdir -p "$work/ex" "$work/pkg/usr/lib/angle" "$work/pkg/usr/share/angle"
+  deb="/tmp/angle-android-min.deb"
   if [ ! -s "$deb" ]; then
     curl -fL --retry 3 -o "$deb" \
       "https://github.com/ar37-rs/virgl-angle/releases/download/latest/angle-android_2.1.24570_minimal.deb"
   fi
-  mkdir -p "$work/ex" && cd "$work/ex"
-  ar x "$deb"
-  tar -xf data.tar.xz
-  src="data/data/com.termux/files/usr/opt/angle-android/vulkan"
-  mkdir -p "$work/pkg/usr/lib/angle" "$work/pkg/usr/share/angle"
-  cp -a "$src"/*.so "$work/pkg/usr/lib/angle/"
-  cd "$work/pkg/usr/lib/angle"
-  ln -sf libEGL_angle.so libEGL.so
-  ln -sf libEGL_angle.so libEGL.so.1
-  ln -sf libGLESv2_angle.so libGLESv2.so
-  ln -sf libGLESv2_angle.so libGLESv2.so.2
-  ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so
-  ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so.1
-  echo 'Google ANGLE Vulkan backend for Winlator-Plus' > "$work/pkg/usr/share/angle/README.txt"
-  if ! command -v zstd >/dev/null; then
-    sudo apt-get update -qq && sudo apt-get install -y -qq zstd || apt-get update -qq && apt-get install -y -qq zstd || true
+  (
+    cd "$work/ex"
+    ar x "$deb"
+    tar -xf data.tar.xz
+  )
+  src="$work/ex/data/data/com.termux/files/usr/opt/angle-android/vulkan"
+  if [ ! -d "$src" ]; then
+    echo "ERROR: ANGLE vulkan libs not found under $src"
+    find "$work/ex" -name 'libEGL*.so' 2>/dev/null | head
+    exit 1
   fi
-  mkdir -p "$(dirname "$ANGLE_ASSET")"
-  (cd "$work/pkg" && tar -cf - usr | zstd -T0 -18 -o "$ANGLE_ASSET")
+  cp -a "$src"/*.so "$work/pkg/usr/lib/angle/"
+  (
+    cd "$work/pkg/usr/lib/angle"
+    ln -sf libEGL_angle.so libEGL.so
+    ln -sf libEGL_angle.so libEGL.so.1
+    ln -sf libGLESv2_angle.so libGLESv2.so
+    ln -sf libGLESv2_angle.so libGLESv2.so.2
+    ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so
+    ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so.1
+  )
+  echo 'Google ANGLE Vulkan backend for Winlator-Plus' > "$work/pkg/usr/share/angle/README.txt"
+  command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq zstd; }
+  # Write to absolute temp path then copy (never relative after cd)
+  tmp_out="$work/angle-${ANGLE_VER}.tzst"
+  (cd "$work/pkg" && tar -cf - usr | zstd -T0 -18 -o "$tmp_out")
+  test -s "$tmp_out"
+  cp -a "$tmp_out" "$ANGLE_ASSET"
   test -s "$ANGLE_ASSET"
   echo "Wrote $ANGLE_ASSET ($(wc -c <"$ANGLE_ASSET") bytes)"
+  rm -rf "$work"
 fi
 
 python3 - "$gd" <<'PY'
@@ -99,7 +113,6 @@ if "ANGLE_DEFAULT_PLATFORM" in t:
     print("XServerDisplayActivity: ANGLE already present"); raise SystemExit(0)
 
 angle_case = r'''            case GraphicsDrivers.ANGLE: {
-                // Google ANGLE -> Vulkan (does not replace Zink/VirGL/Gladio)
                 envVars.put("ANGLE_DEFAULT_PLATFORM", "vulkan");
                 envVars.put("ANGLE_FORCE_VULKAN_VALIDATION", "0");
                 String angleLib = rootDir.getPath() + "/usr/lib/angle";
@@ -115,14 +128,14 @@ angle_case = r'''            case GraphicsDrivers.ANGLE: {
                     int minor = com.winlator.core.GPUHelper.vkVersionMinor(vk);
                     if (major < 1 || (major == 1 && minor < 1)) {
                         android.util.Log.w("WinlatorANGLE",
-                            "Vulkan API " + major + "." + minor + " < 1.1 — ANGLE may fail; not advertising unsupported features");
+                            "Vulkan API " + major + "." + minor + " < 1.1");
                         envVars.put("ANGLE_FEATURE_OVERRIDES_DISABLED",
                             "SupportsDepthClipControl,SupportsPrimitiveTopologyListRestart");
                     } else {
                         android.util.Log.i("WinlatorANGLE", "Vulkan API " + major + "." + minor + " OK for ANGLE");
                     }
                 } catch (Throwable e) {
-                    android.util.Log.w("WinlatorANGLE", "vkGetApiVersion unavailable: " + e.getMessage());
+                    android.util.Log.w("WinlatorANGLE", "vkGetApiVersion: " + e.getMessage());
                 }
                 envVars.remove("GALLIUM_DRIVER");
                 if (changed) {
@@ -153,4 +166,4 @@ print("XServerDisplayActivity: ANGLE Vulkan activation wired")
 assert "ANGLE_DEFAULT_PLATFORM" in p.read_text()
 PY
 
-echo "apply-angle-vulkan: done"
+echo "apply-angle-vulkan: done ($ANGLE_ASSET)"
