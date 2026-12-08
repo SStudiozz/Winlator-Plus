@@ -105,6 +105,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("BOX64_DYNACACHE_LIMIT", String.valueOf(UPCManager.getCacheLimitMB(rootFS)));
         envVars.put("BOX64_DYNACACHE_COMPRESS", "1");
         envVars.put("BOX64_DYNACACHE_MIN", "30");
+        // CEF_COMPAT_ENV: real Wine runtime knobs for browser/CEF titles
+        if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
+        if (!envVars.has("WINEFSYNC")) envVars.put("WINEFSYNC", "1");
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
         if (this.envVars != null) envVars.putAll(this.envVars);
