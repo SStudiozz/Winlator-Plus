@@ -11,6 +11,7 @@ public abstract class DefaultVersion {
     public static final String ZINK = "22.2.5";
     public static final String VIRGL = "23.1.9";
     public static final String GLADIO = "1.0";
+    public static final String ANGLE = "2.1";
     public static final String D7VK = "1.11";
     public static final String D8VK = "1.0";
     public static final String VKD3D = "2.14.1";
@@ -38,6 +39,7 @@ public abstract class DefaultVersion {
             case "ZINK": return ZINK;
             case "VIRGL": return VIRGL;
             case "GLADIO": return GLADIO;
+            case "ANGLE": return ANGLE;
             case "D7VK": return D7VK;
             case "D8VK": return D8VK;
             case "VKD3D": return VKD3D;

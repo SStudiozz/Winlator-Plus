@@ -135,3 +135,63 @@ BOX64_EXIT=1
 
 [crashpad_handler.exe]
 BOX64_EXIT=1
+
+# --- WINLATOR_CEF_HW_ACCEL ---
+[libcef.dll]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_DYNAREC_SAFEFLAGS=2
+BOX64_DYNAREC_CALLRET=0
+BOX64_DYNAREC_FASTNAN=0
+BOX64_DYNAREC_FASTROUND=0
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[chrome.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_DYNAREC_SAFEFLAGS=2
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_INSERT_ARGS=--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 --use-angle=gl --enable-features=CanvasOopRasterization,SharedArrayBuffer --disable-features=RendererCodeIntegrity --disable-gpu-sandbox --disable-seccomp-filter-sandbox
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[chrome_proxy.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_INPROCESSGPU=1
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[msedge.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_DYNAREC_SAFEFLAGS=2
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_INSERT_ARGS=--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 --use-angle=gl --enable-features=CanvasOopRasterization,SharedArrayBuffer --disable-features=RendererCodeIntegrity --disable-gpu-sandbox --disable-seccomp-filter-sandbox
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[msedgewebview2.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[electron.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_DYNAREC_SAFEFLAGS=2
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_INSERT_ARGS=--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 --use-angle=gl --enable-features=CanvasOopRasterization,SharedArrayBuffer --disable-features=RendererCodeIntegrity --disable-gpu-sandbox --disable-seccomp-filter-sandbox
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+BOX64_ENV1=ELECTRON_EXTRA_LAUNCH_ARGS=--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 --use-angle=gl --enable-features=CanvasOopRasterization,SharedArrayBuffer --disable-features=RendererCodeIntegrity --disable-gpu-sandbox --disable-seccomp-filter-sandbox --in-process-gpu --no-sandbox
+
+[*electron*]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0
+
+[nw.exe]
+BOX64_DYNAREC_STRONGMEM=1
+BOX64_INPROCESSGPU=1
+BOX64_NOSANDBOX=1
+BOX64_INSERT_ARGS=--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 --use-angle=gl --enable-features=CanvasOopRasterization,SharedArrayBuffer --disable-features=RendererCodeIntegrity --disable-gpu-sandbox --disable-seccomp-filter-sandbox
+BOX64_ENV=LIBGL_ALWAYS_SOFTWARE=0

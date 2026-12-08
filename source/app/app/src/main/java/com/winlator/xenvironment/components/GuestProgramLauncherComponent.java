@@ -130,7 +130,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String command = rootDir + "/usr/local/bin/box64 " + guestCmd;
         logLaunchProvenance(rootFS, envVars, command);
 
-        final int spawned = ProcessHelper.exec(command, envVars, rootDir, (status) -> {
+        final int spawned = applyCefHardwareAccelerationEnv(envVars, guestExecutable);
+        logCefAndRendererDiagnostics(envVars, guestExecutable);
+        ProcessHelper.exec(command, envVars, rootDir, (status) -> {
             Log.e(TAG, "========== GUEST EXIT status=" + status + " ==========");
             synchronized (lock) { pid = -1; }
             if (terminationCallback != null) terminationCallback.call(status);
@@ -308,6 +310,74 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         } catch (Exception e) {
             Log.w(TAG, "ensureWineGeckoOnRootFS: " + e.getMessage());
         }
+    }
+
+
+    private void applyCefHardwareAccelerationEnv(EnvVars envVars, String guestExecutable) {
+        if (guestExecutable == null || guestExecutable.isEmpty()) return;
+        String g = guestExecutable.toLowerCase(java.util.Locale.US);
+        boolean cefLike = g.contains("libcef") || g.contains("chrome") || g.contains("msedge")
+                || g.contains("electron") || g.contains("cefsharp") || g.contains("webview2")
+                || g.contains("nw.exe") || g.contains("nwjs") || g.contains("cefclient");
+        if (!cefLike) return;
+
+        envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+        envVars.put("BOX64_INPROCESSGPU", "1");
+        envVars.put("BOX64_NOSANDBOX", "1");
+
+        String anglePlat = envVars.get("ANGLE_DEFAULT_PLATFORM");
+        String useAngle = (anglePlat != null && anglePlat.equalsIgnoreCase("vulkan")) ? "vulkan" : "gl";
+
+        String gpuArgs =
+                "--ignore-gpu-blocklist --enable-gpu-rasterization --enable-webgl --enable-webgl2 "
+                + "--use-angle=" + useAngle + " "
+                + "--enable-features=CanvasOopRasterization,SharedArrayBuffer "
+                + "--disable-features=RendererCodeIntegrity "
+                + "--disable-gpu-sandbox --disable-seccomp-filter-sandbox";
+
+        String noSs = envVars.get("WINLATOR_CEF_NO_SWIFTSHADER");
+        if ("1".equals(noSs) || "true".equalsIgnoreCase(noSs)) {
+            gpuArgs += " --disable-software-rasterizer";
+            android.util.Log.w("WinlatorCEF", "SwiftShader banned (WINLATOR_CEF_NO_SWIFTSHADER)");
+        }
+
+        if (!envVars.has("BOX64_INSERT_ARGS") || envVars.get("BOX64_INSERT_ARGS").isEmpty()) {
+            envVars.put("BOX64_INSERT_ARGS", gpuArgs);
+        }
+        if (g.contains("electron") && !envVars.has("ELECTRON_EXTRA_LAUNCH_ARGS")) {
+            envVars.put("ELECTRON_EXTRA_LAUNCH_ARGS", gpuArgs + " --in-process-gpu --no-sandbox");
+        }
+
+        try {
+            File cefLogDir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOCUMENTS), "Winlator/trace");
+            if (!cefLogDir.isDirectory()) cefLogDir.mkdirs();
+            envVars.put("CHROME_LOG_FILE", new File(cefLogDir, "cef-gpu.log").getPath());
+        } catch (Exception e) {
+            android.util.Log.w("WinlatorCEF", "CHROME_LOG_FILE: " + e.getMessage());
+        }
+
+        envVars.put("WINLATOR_CEF_HW", "1");
+        envVars.put("WINLATOR_CEF_USE_ANGLE", useAngle);
+        android.util.Log.i("WinlatorCEF",
+                "HW WebGL path guest=" + guestExecutable
+                        + " BOX64_INPROCESSGPU=1 use-angle=" + useAngle
+                        + " INSERT_ARGS=" + envVars.get("BOX64_INSERT_ARGS"));
+    }
+
+    private void logCefAndRendererDiagnostics(EnvVars envVars, String guestExecutable) {
+        String line = "DIAG guest=" + guestExecutable
+                + " CEF_HW=" + envVars.get("WINLATOR_CEF_HW")
+                + " INPROCESSGPU=" + envVars.get("BOX64_INPROCESSGPU")
+                + " ANGLE_PLATFORM=" + envVars.get("ANGLE_DEFAULT_PLATFORM")
+                + " USE_ANGLE=" + envVars.get("WINLATOR_CEF_USE_ANGLE")
+                + " GALLIUM_DRIVER=" + envVars.get("GALLIUM_DRIVER")
+                + " LIBGL_ALWAYS_SOFTWARE=" + envVars.get("LIBGL_ALWAYS_SOFTWARE")
+                + " GL_FALLBACK=" + envVars.get("WINLATOR_GL_FALLBACK")
+                + " GL_FALLBACK_REASON=" + envVars.get("WINLATOR_GL_FALLBACK_REASON")
+                + " BOX64_INSERT_ARGS=" + envVars.get("BOX64_INSERT_ARGS");
+        android.util.Log.i("WinlatorDiag", line);
+        System.err.println("[WinlatorDiag] " + line);
     }
 
 }
