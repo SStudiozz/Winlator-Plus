@@ -101,12 +101,23 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("PATH", rootDir+rootFS.getWinePath()+"/bin:"+rootDir+"/usr/local/bin:"+rootDir+"/usr/bin");
         // Prefer Android Bionic over the guest GNU ld script in /usr/lib/libc.so
         envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());
-        // Guest library search: wine unix libs first, then glibc multiarch.
-        String wineRoot = rootDir+rootFS.getWinePath();
-        envVars.put("BOX64_LD_LIBRARY_PATH", wineRoot+"/lib/wine/x86_64-unix:"+wineRoot+"/lib:"+rootDir+"/lib/x86_64-linux-gnu");
-        envVars.put("WINEDLLPATH", wineRoot+"/lib/wine");
+        // Guest library search for Box64 (unix .so). Wine loads ntdll.so from
+        // lib/wine/x86_64-unix; include every plausible wine/glibc dir.
+        String wineRoot = rootDir + rootFS.getWinePath();
+        String box64LibPath =
+            wineRoot + "/lib/wine/x86_64-unix:" +
+            wineRoot + "/lib/wine:" +
+            wineRoot + "/lib:" +
+            wineRoot + "/lib64:" +
+            rootDir + "/lib/x86_64-linux-gnu:" +
+            rootDir + "/usr/lib/x86_64-linux-gnu:" +
+            rootDir + "/lib:" +
+            rootDir + "/usr/lib";
+        envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
+        // PE DLL search (windows side) — arch-specific windows dir first
+        envVars.put("WINEDLLPATH",
+            wineRoot + "/lib/wine/x86_64-windows:" + wineRoot + "/lib/wine");
         // UPC: isolate Box64 DynaCache under the active container rootfs.
-        // The active rootfs is linked to the selected container by Winlator.
         File upcCacheDir = UPCManager.getBox64Dir(rootFS);
         if (!upcCacheDir.isDirectory()) upcCacheDir.mkdirs();
         envVars.put("BOX64_DYNACACHE", "1");
@@ -117,7 +128,12 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
+        // Container extra env first, then re-apply critical paths so they cannot be overridden
         if (this.envVars != null) envVars.putAll(this.envVars);
+        envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());
+        envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
+        envVars.put("WINEDLLPATH",
+            wineRoot + "/lib/wine/x86_64-windows:" + wineRoot + "/lib/wine");
 
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();
@@ -139,10 +155,16 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         File wineLoader = new File(wineDir, "bin/wine");
         File netapiUnix = new File(wineDir, "lib/wine/x86_64-unix/netapi32.so");
         File netapiPe = new File(wineDir, "lib/wine/x86_64-windows/netapi32.dll");
+        File ntdllUnix = new File(wineDir, "lib/wine/x86_64-unix/ntdll.so");
+        File ntdllBare = new File(wineDir, "lib/wine/ntdll.so");
         Log.d(TAG, "Launch provenance: box64="+new File(rootDir, "/usr/local/bin/box64").getPath()
             +", wineLoader="+wineLoader.getPath()+" exists="+wineLoader.isFile()
             +", wineVersion="+DefaultVersion.WINED3D+", box64Version="+DefaultVersion.BOX64);
         Log.d(TAG, "Launch provenance: prefix="+launchEnv.get("WINEPREFIX")+", home="+launchEnv.get("HOME")+", path="+launchEnv.get("PATH"));
+        Log.d(TAG, "Launch provenance: BOX64_LD_LIBRARY_PATH="+launchEnv.get("BOX64_LD_LIBRARY_PATH"));
+        Log.d(TAG, "Launch provenance: WINEDLLPATH="+launchEnv.get("WINEDLLPATH"));
+        Log.d(TAG, "Launch provenance: ntdll.so(unix)="+ntdllUnix.getPath()+" exists="+ntdllUnix.isFile()+" bytes="+(ntdllUnix.isFile() ? ntdllUnix.length() : 0)
+            +", ntdll.so(bare)="+ntdllBare.getPath()+" exists="+ntdllBare.isFile());
         Log.d(TAG, "Launch provenance: netapi32.so="+netapiUnix.getPath()+" exists="+netapiUnix.isFile()+" bytes="+(netapiUnix.isFile() ? netapiUnix.length() : 0)
             +", netapi32.dll="+netapiPe.getPath()+" exists="+netapiPe.isFile()+" bytes="+(netapiPe.isFile() ? netapiPe.length() : 0));
         Log.d(TAG, "Launch provenance: command="+command);
