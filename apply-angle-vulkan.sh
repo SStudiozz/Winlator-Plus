@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Integrate Google ANGLE (Vulkan backend) as OpenGL renderer "ANGLE Vulkan".
 # Preserves Zink, VirGL, Gladio, Turnip, Vortek.
-set -euo pipefail
+set -uo pipefail
+set -e
 root="${1:?usage: $0 <winlator-root>}"
 java="$root/app/app/src/main/java/com/winlator"
 gd="$java/container/GraphicsDrivers.java"
@@ -40,9 +41,13 @@ else
   ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so
   ln -sf libGLESv1_CM_angle.so libGLESv1_CM.so.1
   echo 'Google ANGLE Vulkan backend for Winlator-Plus' > "$work/pkg/usr/share/angle/README.txt"
-  command -v zstd >/dev/null || (apt-get update -qq && apt-get install -y -qq zstd)
+  if ! command -v zstd >/dev/null; then
+    sudo apt-get update -qq && sudo apt-get install -y -qq zstd || apt-get update -qq && apt-get install -y -qq zstd || true
+  fi
+  mkdir -p "$(dirname "$ANGLE_ASSET")"
   (cd "$work/pkg" && tar -cf - usr | zstd -T0 -18 -o "$ANGLE_ASSET")
-  echo "Wrote $ANGLE_ASSET"
+  test -s "$ANGLE_ASSET"
+  echo "Wrote $ANGLE_ASSET ($(wc -c <"$ANGLE_ASSET") bytes)"
 fi
 
 python3 - "$gd" <<'PY'
