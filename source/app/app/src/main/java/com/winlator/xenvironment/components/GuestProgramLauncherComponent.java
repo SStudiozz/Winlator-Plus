@@ -24,7 +24,12 @@ import com.winlator.xenvironment.EnvironmentComponent;
 import com.winlator.xenvironment.RootFS;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private static final String TAG = "GuestProgramLauncher";
@@ -39,9 +44,11 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     public void start() {
         synchronized (lock) {
             stop();
+            Log.i(TAG, "========== CONTAINER START ==========");
             extractBox64File();
             copyDefaultBox64RCFile();
             pid = execGuestProgram();
+            Log.i(TAG, "========== SPAWNED pid=" + pid + " ==========");
         }
     }
 
@@ -49,43 +56,21 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     public void stop() {
         synchronized (lock) {
             if (pid != -1) {
+                Log.i(TAG, "stop(): killing pid=" + pid);
                 Process.killProcess(pid);
                 pid = -1;
             }
         }
     }
 
-    public Callback<Integer> getTerminationCallback() {
-        return terminationCallback;
-    }
-
-    public void setTerminationCallback(Callback<Integer> terminationCallback) {
-        this.terminationCallback = terminationCallback;
-    }
-
-    public String getGuestExecutable() {
-        return guestExecutable;
-    }
-
-    public void setGuestExecutable(String guestExecutable) {
-        this.guestExecutable = guestExecutable;
-    }
-
-    public EnvVars getEnvVars() {
-        return envVars;
-    }
-
-    public void setEnvVars(EnvVars envVars) {
-        this.envVars = envVars;
-    }
-
-    public String getBox64Preset() {
-        return box64Preset;
-    }
-
-    public void setBox64Preset(String box64Preset) {
-        this.box64Preset = box64Preset;
-    }
+    public Callback<Integer> getTerminationCallback() { return terminationCallback; }
+    public void setTerminationCallback(Callback<Integer> terminationCallback) { this.terminationCallback = terminationCallback; }
+    public String getGuestExecutable() { return guestExecutable; }
+    public void setGuestExecutable(String guestExecutable) { this.guestExecutable = guestExecutable; }
+    public EnvVars getEnvVars() { return envVars; }
+    public void setEnvVars(EnvVars envVars) { this.envVars = envVars; }
+    public String getBox64Preset() { return box64Preset; }
+    public void setBox64Preset(String box64Preset) { this.box64Preset = box64Preset; }
 
     private int execGuestProgram() {
         RootFS rootFS = environment.getRootFS();
@@ -120,7 +105,6 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("BOX64_DYNACACHE_LIMIT", String.valueOf(UPCManager.getCacheLimitMB(rootFS)));
         envVars.put("BOX64_DYNACACHE_COMPRESS", "1");
         envVars.put("BOX64_DYNACACHE_MIN", "30");
-
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
         if (this.envVars != null) envVars.putAll(this.envVars);
@@ -130,10 +114,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();
-
         ensureWineNtdllSymlinks(wineRoot);
 
-        // Absolute wine path so argv[0] yields correct bindir/libdir for ntdll.so
         String wineBin = wineRoot + "/bin/wine";
         String guestCmd = guestExecutable != null ? guestExecutable.trim() : "";
         if (guestCmd.equals("wine") || guestCmd.startsWith("wine ")) {
@@ -144,48 +126,74 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String command = rootDir + "/usr/local/bin/box64 " + guestCmd;
         logLaunchProvenance(rootFS, envVars, command);
 
-        return ProcessHelper.exec(command, envVars, rootDir, (status) -> {
-            synchronized (lock) {
-                pid = -1;
-            }
+        final int spawned = ProcessHelper.exec(command, envVars, rootDir, (status) -> {
+            Log.e(TAG, "========== GUEST EXIT status=" + status + " ==========");
+            synchronized (lock) { pid = -1; }
             if (terminationCallback != null) terminationCallback.call(status);
         });
+        if (spawned <= 0) Log.e(TAG, "FATAL: ProcessHelper.exec returned pid=" + spawned);
+        return spawned;
     }
 
     private void logLaunchProvenance(RootFS rootFS, EnvVars launchEnv, String command) {
         File rootDir = rootFS.getRootDir();
         File wineDir = new File(rootDir, rootFS.getWinePath());
+        File box64Bin = new File(rootDir, "/usr/local/bin/box64");
         File wineLoader = new File(wineDir, "bin/wine");
-        File netapiUnix = new File(wineDir, "lib/wine/x86_64-unix/netapi32.so");
-        File netapiPe = new File(wineDir, "lib/wine/x86_64-windows/netapi32.dll");
         File ntdllUnix = new File(wineDir, "lib/wine/x86_64-unix/ntdll.so");
         File ntdllBare = new File(wineDir, "lib/wine/ntdll.so");
-        Log.d(TAG, "Launch provenance: box64="+new File(rootDir, "/usr/local/bin/box64").getPath()
-            +", wineLoader="+wineLoader.getPath()+" exists="+wineLoader.isFile()
-            +", wineVersion="+DefaultVersion.WINED3D+", box64Version="+DefaultVersion.BOX64);
-        Log.d(TAG, "Launch provenance: prefix="+launchEnv.get("WINEPREFIX")+", home="+launchEnv.get("HOME")+", path="+launchEnv.get("PATH"));
-        Log.d(TAG, "Launch provenance: BOX64_LD_LIBRARY_PATH="+launchEnv.get("BOX64_LD_LIBRARY_PATH"));
-        Log.d(TAG, "Launch provenance: WINEDLLPATH="+launchEnv.get("WINEDLLPATH"));
-        Log.d(TAG, "Launch provenance: ntdll.so(unix)="+ntdllUnix.getPath()+" exists="+ntdllUnix.isFile()+" bytes="+(ntdllUnix.isFile() ? ntdllUnix.length() : 0)
-            +", ntdll.so(bare)="+ntdllBare.getPath()+" exists="+ntdllBare.isFile());
-        Log.d(TAG, "Launch provenance: netapi32.so="+netapiUnix.getPath()+" exists="+netapiUnix.isFile()+" bytes="+(netapiUnix.isFile() ? netapiUnix.length() : 0)
-            +", netapi32.dll="+netapiPe.getPath()+" exists="+netapiPe.isFile()+" bytes="+(netapiPe.isFile() ? netapiPe.length() : 0));
-        Log.d(TAG, "Launch provenance: command="+command);
+        File kernel32 = new File(wineDir, "lib/wine/x86_64-windows/kernel32.dll");
+        File libcGuest = new File(rootDir, "lib/x86_64-linux-gnu/libc.so.6");
+        File upcDir = UPCManager.getBox64Dir(rootFS);
+
+        StringBuilder dump = new StringBuilder(4096);
+        dump.append("========== WINLATOR LAUNCH DUMP ==========\n");
+        dump.append("time=").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(new Date())).append('\n');
+        dump.append("command=").append(command).append('\n');
+        dump.append("guestExecutable=").append(guestExecutable).append('\n');
+        dump.append("box64Preset=").append(box64Preset).append('\n');
+        dump.append("DefaultVersion.BOX64=").append(DefaultVersion.BOX64).append(" WINED3D=").append(DefaultVersion.WINED3D).append('\n');
+        dump.append("box64.bin=").append(box64Bin.getPath()).append(" exists=").append(box64Bin.isFile()).append(" size=").append(box64Bin.isFile() ? box64Bin.length() : 0).append('\n');
+        dump.append("wine.bin=").append(wineLoader.getPath()).append(" exists=").append(wineLoader.isFile()).append(" size=").append(wineLoader.isFile() ? wineLoader.length() : 0).append('\n');
+        dump.append("ntdll.unix=").append(ntdllUnix.getPath()).append(" exists=").append(ntdllUnix.isFile()).append(" size=").append(ntdllUnix.isFile() ? ntdllUnix.length() : 0).append('\n');
+        dump.append("ntdll.bare=").append(ntdllBare.getPath()).append(" exists=").append(ntdllBare.exists()).append('\n');
+        dump.append("kernel32.dll=").append(kernel32.getPath()).append(" exists=").append(kernel32.isFile()).append('\n');
+        dump.append("guest libc.so.6=").append(libcGuest.getPath()).append(" exists=").append(libcGuest.isFile()).append('\n');
+        dump.append("upcCacheDir=").append(upcDir.getPath()).append(" exists=").append(upcDir.isDirectory()).append('\n');
+        dump.append("--- ENV ---\n");
+        String[] keys = {"HOME","PATH","LD_LIBRARY_PATH","BOX64_LD_LIBRARY_PATH","WINEDLLPATH","WINEPREFIX",
+            "BOX64_LOG","BOX64_SHOWSEGV","BOX64_DLSYM_ERROR","BOX64_TRACE_FILE","BOX64_NOBANNER",
+            "BOX64_DYNAREC","BOX64_DYNACACHE","BOX64_DYNACACHE_FOLDER","BOX64_DYNACACHE_LIMIT","BOX64_RCFILE"};
+        for (String k : keys) {
+            String v = launchEnv.get(k);
+            if (v != null && !v.isEmpty()) dump.append(k).append('=').append(v).append('\n');
+        }
+        dump.append("========== END LAUNCH DUMP ==========\n");
+
+        for (String line : dump.toString().split("\n")) Log.i(TAG, line);
+
+        try {
+            File parent;
+            try { parent = LogView.getLogFile().getParentFile(); } catch (Exception e) { parent = null; }
+            if (parent == null) parent = new File("/storage/emulated/0/Documents/Winlator");
+            File traceDir = new File(parent, "trace");
+            if (!traceDir.isDirectory()) traceDir.mkdirs();
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+            File out = new File(traceDir, "launch-" + stamp + ".txt");
+            try (PrintWriter pw = new PrintWriter(new FileOutputStream(out))) { pw.print(dump.toString()); }
+            Log.i(TAG, "Wrote launch dump: " + out.getPath());
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to write launch dump: " + e.getMessage());
+        }
     }
 
-    /** Wine's last-resort search is lib/wine/ntdll.so. Real file lives in x86_64-unix. */
     private void ensureWineNtdllSymlinks(String wineRoot) {
         try {
-            File unixDir = new File(wineRoot, "lib/wine/x86_64-unix");
             File bareNtdll = new File(wineRoot, "lib/wine/ntdll.so");
-            File unixNtdll = new File(unixDir, "ntdll.so");
+            File unixNtdll = new File(wineRoot, "lib/wine/x86_64-unix/ntdll.so");
             if (unixNtdll.isFile() && !bareNtdll.exists()) {
                 Os.symlink("x86_64-unix/ntdll.so", bareNtdll.getPath());
-            }
-            File wine64 = new File(wineRoot, "bin/wine64");
-            File wine = new File(wineRoot, "bin/wine");
-            if (wine.isFile() && !wine64.exists()) {
-                try { Os.symlink("wine", wine64.getPath()); } catch (Exception ignored) {}
+                Log.i(TAG, "symlinked ntdll.so -> x86_64-unix/ntdll.so");
             }
         } catch (Exception e) {
             Log.w(TAG, "ensureWineNtdllSymlinks: " + e.getMessage());
@@ -197,7 +205,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
         String box64Version = preferences.getString("box64_version", DefaultVersion.BOX64);
         String currentBox64Version = preferences.getString("current_box64_version", "");
-
+        Log.i(TAG, "extractBox64File: requested=" + box64Version + " current=" + currentBox64Version);
         if (!box64Version.equals(currentBox64Version)) {
             GeneralComponents.extractFile(GeneralComponents.Type.BOX64, context, box64Version, DefaultVersion.BOX64);
             preferences.edit().putString("current_box64_version", box64Version).apply();
@@ -214,36 +222,32 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         Context context = environment.getContext();
         RootFS rootFS = environment.getRootFS();
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        int box64Logs = preferences.getInt("box64_logs", 0);
-        boolean saveToFile = preferences.getBoolean("save_logs_to_file", false);
 
-        envVars.put("BOX64_NOBANNER", box64Logs >= 1 ? "0" : "1");
+        // FORCE max diagnostics
+        envVars.put("BOX64_NOBANNER", "0");
+        envVars.put("BOX64_LOG", "1");
+        envVars.put("BOX64_DYNAREC_MISSING", "1");
+        envVars.put("BOX64_SHOWSEGV", "1");
+        envVars.put("BOX64_DLSYM_ERROR", "1");
         envVars.put("BOX64_DYNAREC", "1");
         envVars.put("BOX64_UNITYPLAYER", "0");
 
-        if (box64Logs >= 1) {
-            envVars.put("BOX64_LOG", "1");
-            envVars.put("BOX64_DYNAREC_MISSING", "1");
-
-            if (box64Logs == 2) {
-                envVars.put("BOX64_SHOWSEGV", "1");
-                envVars.put("BOX64_DLSYM_ERROR", "1");
-                envVars.put("BOX64_TRACE_FILE", "stderr");
-
-                if (saveToFile) {
-                    File parent = (new File(preferences.getString("log_file", LogView.getLogFile().getPath()))).getParentFile();
-                    if (parent != null && parent.isDirectory()) {
-                        File traceDir = new File(parent, "trace");
-                        if (!traceDir.isDirectory()) traceDir.mkdirs();
-                        FileUtils.clear(traceDir);
-
-                        envVars.put("BOX64_TRACE_FILE", traceDir+"/box64-%pid.txt");
-                    }
-                }
-            }
-        }
+        File parent;
+        try { parent = new File(preferences.getString("log_file", LogView.getLogFile().getPath())).getParentFile(); }
+        catch (Exception e) { parent = null; }
+        if (parent == null) parent = new File("/storage/emulated/0/Documents/Winlator");
+        File traceDir = new File(parent, "trace");
+        if (!traceDir.isDirectory()) traceDir.mkdirs();
+        envVars.put("BOX64_TRACE_FILE", traceDir + "/box64-%pid.txt");
 
         envVars.putAll(Box64PresetManager.getEnvVars(context, box64Preset));
+
+        // Re-assert after preset
+        envVars.put("BOX64_NOBANNER", "0");
+        envVars.put("BOX64_LOG", "1");
+        envVars.put("BOX64_SHOWSEGV", "1");
+        envVars.put("BOX64_DLSYM_ERROR", "1");
+        envVars.put("BOX64_TRACE_FILE", traceDir + "/box64-%pid.txt");
 
         File box64RCFile = new File(rootFS.getRootDir(), "/etc/config.box64rc");
         envVars.put("BOX64_RCFILE", box64RCFile.getPath());
@@ -256,9 +260,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
                 for (int i = processes.size()-1; i >= 0; i--) {
                     ProcessHelper.PStat process = processes.get(i);
-                    if (process.guestProcess && process.state != ProcessHelper.PState.STOPPED) {
+                    if (process.guestProcess && process.state != ProcessHelper.PState.STOPPED)
                         ProcessHelper.suspendProcess(process.pid);
-                    }
                 }
             }
         }
@@ -271,9 +274,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
                 for (int i = 0; i < processes.size(); i++) {
                     ProcessHelper.PStat process = processes.get(i);
-                    if (process.guestProcess && process.state == ProcessHelper.PState.STOPPED) {
+                    if (process.guestProcess && process.state == ProcessHelper.PState.STOPPED)
                         ProcessHelper.resumeProcess(process.pid);
-                    }
                 }
             }
         }
