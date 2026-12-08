@@ -3,6 +3,7 @@ package com.winlator.xenvironment.components;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Process;
+import android.system.Os;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
@@ -99,10 +100,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("TMPDIR", rootDir+"/tmp");
         envVars.put("DISPLAY", ":0");
         envVars.put("PATH", rootDir+rootFS.getWinePath()+"/bin:"+rootDir+"/usr/local/bin:"+rootDir+"/usr/bin");
-        // Prefer Android Bionic over the guest GNU ld script in /usr/lib/libc.so
         envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());
-        // Guest library search for Box64 (unix .so). Wine loads ntdll.so from
-        // lib/wine/x86_64-unix; include every plausible wine/glibc dir.
         String wineRoot = rootDir + rootFS.getWinePath();
         String box64LibPath =
             wineRoot + "/lib/wine/x86_64-unix:" +
@@ -114,10 +112,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             rootDir + "/lib:" +
             rootDir + "/usr/lib";
         envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
-        // PE DLL search (windows side) — arch-specific windows dir first
-        envVars.put("WINEDLLPATH",
-            wineRoot + "/lib/wine/x86_64-windows:" + wineRoot + "/lib/wine");
-        // UPC: isolate Box64 DynaCache under the active container rootfs.
+        envVars.put("WINEDLLPATH", wineRoot + "/lib/wine");
         File upcCacheDir = UPCManager.getBox64Dir(rootFS);
         if (!upcCacheDir.isDirectory()) upcCacheDir.mkdirs();
         envVars.put("BOX64_DYNACACHE", "1");
@@ -128,17 +123,25 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir+UnixSocketConfig.SYSVSHM_SERVER_PATH);
 
-        // Container extra env first, then re-apply critical paths so they cannot be overridden
         if (this.envVars != null) envVars.putAll(this.envVars);
         envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());
         envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
-        envVars.put("WINEDLLPATH",
-            wineRoot + "/lib/wine/x86_64-windows:" + wineRoot + "/lib/wine");
+        envVars.put("WINEDLLPATH", wineRoot + "/lib/wine");
 
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();
 
-        String command = rootDir+"/usr/local/bin/box64 "+guestExecutable;
+        ensureWineNtdllSymlinks(wineRoot);
+
+        // Absolute wine path so argv[0] yields correct bindir/libdir for ntdll.so
+        String wineBin = wineRoot + "/bin/wine";
+        String guestCmd = guestExecutable != null ? guestExecutable.trim() : "";
+        if (guestCmd.equals("wine") || guestCmd.startsWith("wine ")) {
+            guestCmd = wineBin + guestCmd.substring(4);
+        } else if (!guestCmd.isEmpty() && !guestCmd.startsWith("/")) {
+            guestCmd = wineBin + " " + guestCmd;
+        }
+        String command = rootDir + "/usr/local/bin/box64 " + guestCmd;
         logLaunchProvenance(rootFS, envVars, command);
 
         return ProcessHelper.exec(command, envVars, rootDir, (status) -> {
@@ -168,6 +171,25 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         Log.d(TAG, "Launch provenance: netapi32.so="+netapiUnix.getPath()+" exists="+netapiUnix.isFile()+" bytes="+(netapiUnix.isFile() ? netapiUnix.length() : 0)
             +", netapi32.dll="+netapiPe.getPath()+" exists="+netapiPe.isFile()+" bytes="+(netapiPe.isFile() ? netapiPe.length() : 0));
         Log.d(TAG, "Launch provenance: command="+command);
+    }
+
+    /** Wine's last-resort search is lib/wine/ntdll.so. Real file lives in x86_64-unix. */
+    private void ensureWineNtdllSymlinks(String wineRoot) {
+        try {
+            File unixDir = new File(wineRoot, "lib/wine/x86_64-unix");
+            File bareNtdll = new File(wineRoot, "lib/wine/ntdll.so");
+            File unixNtdll = new File(unixDir, "ntdll.so");
+            if (unixNtdll.isFile() && !bareNtdll.exists()) {
+                Os.symlink("x86_64-unix/ntdll.so", bareNtdll.getPath());
+            }
+            File wine64 = new File(wineRoot, "bin/wine64");
+            File wine = new File(wineRoot, "bin/wine");
+            if (wine.isFile() && !wine64.exists()) {
+                try { Os.symlink("wine", wine64.getPath()); } catch (Exception ignored) {}
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureWineNtdllSymlinks: " + e.getMessage());
+        }
     }
 
     private void extractBox64File() {
