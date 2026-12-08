@@ -77,11 +77,12 @@ jobs:
               winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
           fi
 
-          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh 2>/dev/null || true
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh 2>/dev/null || true
           ./apply-gladio-opts.sh winlator-11.2-complete
           ./apply-upc-cache.sh winlator-11.2-complete
           ./apply-documents-provider.sh winlator-11.2-complete || true
           ./apply-roblox-diagnostics.sh winlator-11.2-complete || true
+          ./apply-windows-cef-compat.sh winlator-11.2-complete
 
           if [ -d source ]; then
             find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
@@ -97,6 +98,8 @@ jobs:
           fi
 
           ./apply-log-capture.sh winlator-11.2-complete
+          # Re-apply CEF launcher env after source overlay (launcher may be overwritten)
+          ./apply-windows-cef-compat.sh winlator-11.2-complete
 
           python3 - <<'PY'
           from pathlib import Path
@@ -116,6 +119,8 @@ jobs:
           grep -q 'x86_64-unix' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'BOX64_LD_LIBRARY_PATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WinlatorGuest' winlator-11.2-complete/app/app/src/main/java/com/winlator/core/ProcessHelper.java
+          grep -q 'libcef' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
+          grep -q 'directshow=1' winlator-11.2-complete/app/app/src/main/java/com/winlator/container/Container.java
           test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/container/UPCManager.java
           echo "Patches applied and verified."
 
@@ -124,6 +129,8 @@ jobs:
             app/app/src/main/java/com/winlator/core/ProcessHelper.java
             app/app/src/main/java/com/winlator/container/UPCManager.java
             app/app/src/main/java/com/winlator/core/DefaultVersion.java
+            app/app/src/main/java/com/winlator/container/Container.java
+            app/app/src/main/assets/box64/default.box64rc
           )
           for rel in "${SYNC_FILES[@]}"; do
             src="winlator-11.2-complete/$rel"
@@ -211,7 +218,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Extreme logs: guest stdout always captured (logcat tag WinlatorGuest).
-            Launch dump: Documents/Winlator/trace/launch-*.txt
-            Box64 TRACE/SHOWSEGV/DLSYM_ERROR always on. Stock Box64 0.4.0.
+            CEF/Windows compat: directshow native default, Box64 CEF profiles,
+            WINEESYNC/FSYNC. Extreme logs + stock Box64 0.4.0 + UPC dynacache env.
           files: artifacts/winlator-11.2-modified-debug.apk
