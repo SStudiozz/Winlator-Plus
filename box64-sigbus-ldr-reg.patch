@@ -1,0 +1,60 @@
+diff --git a/src/libtools/sigtools.c b/src/libtools/sigtools.c
+index 0c9a2e7..355277c 100644
+--- a/src/libtools/sigtools.c
++++ b/src/libtools/sigtools.c
+@@ -483,6 +483,55 @@ int sigbus_specialcases(siginfo_t* info, void * ucntx, void* pc, void* _fpsimd,
+         p->uc_mcontext.pc+=4;   // go to next opcode
+         return 1;
+     }
++    if((opcode&0b00111111111000000000110000000000)==0b00111000011000000000100000000000) {
++        // this is LDR reg, reg  (LDR Xt, [Xn, Xm{, LSL #S}]) — was unsupported;
++        // Dynarec emits this form (e.g. LDR xEmu, [x1, xFlags]); missing handler caused
++        // "Unsupported SIGBUS special cases" + infinite resume on Android/Wine mmap paths.
++        int scale = (opcode>>30)&3;
++        int val = opcode&31;
++        int dest = (opcode>>5)&31;
++        int dest2 = (opcode>>16)&31;
++        int option = (opcode>>13)&0b111;
++        int S = (opcode>>12)&1;
++        if(option!=0b011)
++            return 0;   // only LSL is supported
++        uint64_t offset = ((dest2==xZR)?0:p->uc_mcontext.regs[dest2])<<S;
++        volatile uint8_t* addr = (void*)(p->uc_mcontext.regs[dest] + offset);
++        if(is32bits) addr = (uint8_t*)(((uintptr_t)addr)&0xffffffff);
++        CHECK_ALIGNED(addr, 1<<scale);
++        uint64_t value = 0;
++        int nbytes = 1<<scale;
++        if(scale==3 && (((uintptr_t)addr)&3)==0) {
++            for(int i=0; i<2; ++i)
++                value |= ((uint64_t)((volatile uint32_t*)addr)[i]) << (i*32);
++        } else {
++            for(int i=0; i<nbytes; ++i)
++                value |= ((uint64_t)addr[i]) << (i*8);
++        }
++        if(val!=xZR) p->uc_mcontext.regs[val] = value;
++        p->uc_mcontext.pc+=4;   // go to next opcode
++        return 1;
++    }
++    if((opcode&0b00111111111000000000110000000000)==0b00111000001000000000100000000000) {
++        // this is STR reg, reg  (STR Xt, [Xn, Xm{, LSL #S}]) — complement of LDR above
++        int scale = (opcode>>30)&3;
++        int val = opcode&31;
++        int dest = (opcode>>5)&31;
++        int dest2 = (opcode>>16)&31;
++        int option = (opcode>>13)&0b111;
++        int S = (opcode>>12)&1;
++        if(option!=0b011)
++            return 0;   // only LSL is supported
++        uint64_t offset = ((dest2==xZR)?0:p->uc_mcontext.regs[dest2])<<S;
++        volatile uint8_t* addr = (void*)(p->uc_mcontext.regs[dest] + offset);
++        if(is32bits) addr = (uint8_t*)(((uintptr_t)addr)&0xffffffff);
++        CHECK_ALIGNED(addr, 1<<scale);
++        uint64_t value = (val==xZR)?0:p->uc_mcontext.regs[val];
++        for(int i=0; i<(1<<scale); ++i)
++            addr[i] = (value>>(i*8))&0xff;
++        p->uc_mcontext.pc+=4;   // go to next opcode
++        return 1;
++    }
+     if((opcode&0b11111111111000000000110000000000)==0b01111000001000000000100000000000) {
+         // this is STRH reg, reg
+         int scale = (opcode>>30)&3;
