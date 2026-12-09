@@ -761,6 +761,47 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
 
+    
+    /** Marker: WINLATOR_HW_ACCEL_HARDENED — prefer real GPU, never software ICD. */
+    private void applyNativeVulkanHwEnv(EnvVars envVars, File rootDir) {
+        // Force hardware GL/Vulkan; block classic software fallbacks
+        envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+        // Do not override loader with software drivers
+        envVars.remove("MESA_LOADER_DRIVER_OVERRIDE");
+        // No validation layers (kill perf / can force software paths)
+        envVars.put("VK_LAYER_PATH", "");
+        envVars.put("VK_INSTANCE_LAYERS", "");
+        envVars.put("VK_LOADER_LAYERS_ENABLE", "0");
+        envVars.put("ANGLE_FORCE_VULKAN_VALIDATION", "0");
+        // Prefer guest ICD dir if Turnip/Freedreno JSON exists; else system loader
+        File icdDir = new File(rootDir, "usr/share/vulkan/icd.d");
+        File freedreno = new File(icdDir, "freedreno_icd.aarch64.json");
+        File turnip = new File(icdDir, "turnip_icd.aarch64.json");
+        File vortek = new File(icdDir, "vortek_icd.aarch64.json");
+        if (freedreno.isFile()) {
+            envVars.put("VK_ICD_FILENAMES", freedreno.getAbsolutePath());
+            android.util.Log.i("WinlatorHW", "VK_ICD=freedreno " + freedreno.getAbsolutePath());
+        } else if (turnip.isFile()) {
+            envVars.put("VK_ICD_FILENAMES", turnip.getAbsolutePath());
+            android.util.Log.i("WinlatorHW", "VK_ICD=turnip " + turnip.getAbsolutePath());
+        } else if (vortek.isFile()) {
+            // Vortek is still a real device path on non-Adreno; better than SwiftShader
+            envVars.put("VK_ICD_FILENAMES", vortek.getAbsolutePath());
+            android.util.Log.i("WinlatorHW", "VK_ICD=vortek " + vortek.getAbsolutePath());
+        } else {
+            // Let the Android Vulkan loader pick the device ICD — do NOT point at SwiftShader
+            envVars.remove("VK_ICD_FILENAMES");
+            android.util.Log.i("WinlatorHW", "VK_ICD=system loader (no guest ICD json yet)");
+        }
+        // Never enable lavapipe / llvmpipe / softpipe via env
+        envVars.remove("GALLIUM_DRIVER"); // callers re-set zink when needed
+        String gallium = envVars.get("GALLIUM_DRIVER");
+        if (gallium != null && (gallium.contains("llvmpipe") || gallium.contains("softpipe") || gallium.contains("swr"))) {
+            envVars.remove("GALLIUM_DRIVER");
+        }
+    }
+
+
     private void extractGraphicsDriverFiles() {
         envVars.put("vblank_mode", "0");
 
@@ -773,6 +814,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         boolean changed = !cacheId.equals(container.getExtra("graphicsDriver"));
         File rootDir = rootFS.getRootDir();
+        applyNativeVulkanHwEnv(envVars, rootDir);
         File libDir = rootFS.getLibDir();
 
         if (changed) {
@@ -796,6 +838,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (changed) {
                 String version = graphicsDriverConfig[0].get("version", DefaultVersion.TURNIP);
                 GeneralComponents.extractFile(GeneralComponents.Type.TURNIP, this, version, DefaultVersion.TURNIP);
+                applyNativeVulkanHwEnv(envVars, rootDir); // after Turnip
             }
         }
         else if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK) && (changed || MainActivity.DEBUG_MODE)) {
@@ -806,7 +849,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             case GraphicsDrivers.ZINK:
                 envVars.put("GALLIUM_DRIVER", "zink");
                 envVars.put("ZINK_CONTEXT_THREADED", "1");
-                if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) envVars.put("MESA_GL_VERSION_OVERRIDE", "3.3");
+                envVars.put("ZINK_DESCRIPTORS", "auto");
+                envVars.put("MESA_VK_WSI_PRESENT_MODE", "mailbox");
+                envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+                // Hardware only — never force software rasterizer under Zink
+                envVars.remove("LIBGL_ALWAYS_SOFTWARE");
+                envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+                if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) {
+                    envVars.put("MESA_GL_VERSION_OVERRIDE", "3.3");
+                }
+                android.util.Log.i("WinlatorHW", "OpenGL path=Zink (Vulkan GL)");
 
                 if (changed) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/zink-"+DefaultVersion.ZINK+".tzst", rootDir);
                 break;
@@ -820,6 +872,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 break;
             case GraphicsDrivers.GLADIO:
                 envVars.put("GLADIO_NO_ERROR", "1");
+                envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+                // Gladio is native GLES bridge — do not set GALLIUM_DRIVER / virpipe
+                envVars.remove("GALLIUM_DRIVER");
+                envVars.remove("VIRGL_SERVER_PATH");
+                android.util.Log.i("WinlatorHW", "OpenGL path=Gladio (native GLES)");
 
                 if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
                 break;
@@ -827,6 +884,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             case GraphicsDrivers.ANGLE: {
                 envVars.put("ANGLE_DEFAULT_PLATFORM", "vulkan");
                 envVars.put("ANGLE_FORCE_VULKAN_VALIDATION", "0");
+                envVars.put("LIBGL_ALWAYS_SOFTWARE", "0");
+                // ANGLE owns EGL/GLES — Mesa Gallium must not intercept
+                envVars.remove("GALLIUM_DRIVER");
+                envVars.remove("VIRGL_SERVER_PATH");
                 String angleLib = rootDir.getPath() + "/usr/lib/angle";
                 String ld = envVars.get("LD_LIBRARY_PATH");
                 if (ld == null || ld.isEmpty()) {
@@ -840,7 +901,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     int minor = com.winlator.core.GPUHelper.vkVersionMinor(vk);
                     if (major < 1 || (major == 1 && minor < 1)) {
                         android.util.Log.w("WinlatorANGLE",
-                            "Vulkan API " + major + "." + minor + " < 1.1");
+                            "Vulkan API " + major + "." + minor + " < 1.1 — reduced ANGLE features");
                         envVars.put("ANGLE_FEATURE_OVERRIDES_DISABLED",
                             "SupportsDepthClipControl,SupportsPrimitiveTopologyListRestart");
                     } else {
@@ -849,11 +910,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 } catch (Throwable e) {
                     android.util.Log.w("WinlatorANGLE", "vkGetApiVersion: " + e.getMessage());
                 }
-                envVars.remove("GALLIUM_DRIVER");
+                android.util.Log.i("WinlatorHW", "OpenGL path=ANGLE Vulkan");
                 if (changed) {
                     TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this,
                         "graphics_driver/angle-"+DefaultVersion.ANGLE+".tzst", rootDir);
                 }
+                applyNativeVulkanHwEnv(envVars, rootDir);
+                envVars.put("ANGLE_DEFAULT_PLATFORM", "vulkan");
+                envVars.remove("GALLIUM_DRIVER");
                 break;
             }
 }
