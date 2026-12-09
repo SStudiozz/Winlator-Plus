@@ -1,4 +1,4 @@
-name: Build Box64 0.4.5-1 UPC Slow-Time Runtime
+name: Build Box64 0.4.5-1 SIGBUS-LDR + UPC Runtime
 
 on:
   workflow_dispatch:
@@ -8,8 +8,8 @@ permissions:
 
 env:
   BOX64_TAG: v0.4.5-1
-  RELEASE_TAG: box64-upc-v1
-  ASSET: box64-0.4.5-1-upc-slowtime.tzst
+  RELEASE_TAG: box64-sigbus-fix-v1
+  ASSET: box64-0.4.5-1-sigbus-fix.tzst
 
 jobs:
   build-box64:
@@ -37,12 +37,13 @@ jobs:
           sudo chown -R "$USER:$USER" /system
           sudo chmod 755 -R /system
 
-      - name: Clone exact Box64 source and apply slow-time patch
+      - name: Clone Box64 and apply patches (slowtime, android start, SIGBUS LDR)
         shell: bash
         run: |
           git clone --branch "${BOX64_TAG}" --depth 1 https://github.com/ptitSeb/box64.git box64
           git -C box64 apply "$GITHUB_WORKSPACE/box64-slowtime.patch"
           git -C box64 apply "$GITHUB_WORKSPACE/box64-android-start-main.patch"
+          git -C box64 apply "$GITHUB_WORKSPACE/box64-sigbus-ldr-reg.patch"
           cd box64
           headers=(src/wrapped/wrappedd3dadapter9_genvate.h src/wrapped/*_private.h)
           python3 rebuild_wrappers.py . PANDORA HAVE_LD80BITS NOALIGN HAVE_TRACE ANDROID TERMUX STATICBUILD LA64 PPC64LE -- "${headers[@]}"
@@ -53,6 +54,8 @@ jobs:
           test -f box64/src/tools/dynacache.c
           grep -q 'BOX64_DYNACACHE_FOLDER' box64/src/include/env.h
           grep -q 'BOX64_ANDROID_GUEST_START_MAIN' box64/src/emu/entrypoint.c
+          grep -q 'LDR reg, reg' box64/src/libtools/sigtools.c
+          grep -q 'STR reg, reg' box64/src/libtools/sigtools.c
 
       - name: Build Box64 for Android ARM64
         shell: bash
@@ -94,8 +97,8 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: box64-0.4.5-1-upc-slowtime
-          path: box64-0.4.5-1-upc-slowtime.tzst
+          name: box64-0.4.5-1-sigbus-fix
+          path: ${{ env.ASSET }}
           if-no-files-found: error
 
       - name: Publish Box64 runtime release asset
@@ -107,6 +110,6 @@ jobs:
             gh release upload "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" \
-              --title "Box64 0.4.5-1 UPC Slow-Time Runtime" --prerelease \
-              --notes "Box64 0.4.5-1 ARM64 runtime with upstream DynaCache and the tested internal guest clock scaling hook."
+              --title "Box64 0.4.5-1 SIGBUS LDR-reg fix + UPC" --prerelease \
+              --notes "Box64 0.4.5-1 ARM64 Android runtime. Real fix: sigbus_specialcases handles LDR/STR [Xn,Xm] (fixes Unsupported SIGBUS on Wine mmap). Includes UPC dynacache + android start_main + optional slowtime. Source patch: box64-sigbus-ldr-reg.patch"
           fi
