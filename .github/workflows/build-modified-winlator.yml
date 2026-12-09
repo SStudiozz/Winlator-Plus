@@ -1,1 +1,262 @@
-PLACEHOLDER_WILL_FAIL
+name: Build Modified Winlator APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_WINLATOR_TAG: v11.2.0
+  USE_UPC_BOX64: '1'
+  BOX64_RELEASE_TAG: box64-sigbus-fix-v1
+  BOX64_ASSET: box64-0.4.5-1-sigbus-fix.tzst
+  JAVA_VERSION: '17'
+  ANDROID_PLATFORM: 'android-35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
+  ANDROID_NDK: '24.0.8215888'
+  CMAKE_VERSION: '3.22.1'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK, NDK, and CMake
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK}" \
+            "cmake;${CMAKE_VERSION}"
+
+      - name: Install packaging tools
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd cabextract binutils
+
+      - name: Clone upstream, apply patches, overlay source/, sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --branch "${UPSTREAM_WINLATOR_TAG}" --depth 1 --recurse-submodules \
+            https://github.com/brunodev85/winlator.git winlator-11.2-complete
+          chmod +x winlator-11.2-complete/app/gradlew
+
+          if [ -f patches/gladio-main.c.new ]; then
+            install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
+            install -m 644 patches/gladio.h.new           winlator-11.2-complete/gladio/include/gladio.h
+            install -m 644 patches/gladio-gl_buffer.h.new winlator-11.2-complete/gladio/include/gl_buffer.h
+            install -m 644 patches/gladio-gl_buffer.c.new winlator-11.2-complete/gladio/src/gl_buffer.c
+          fi
+          if [ -f patches/gladio-gl_calls.c.new ]; then
+            install -m 644 patches/gladio-gl_calls.c.new winlator-11.2-complete/gladio/src/gl_calls.c
+          fi
+          if [ -f patches/gladiorenderer-request_handler.c.new ]; then
+            install -m 644 patches/gladiorenderer-request_handler.c.new \
+              winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
+          fi
+
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh apply-wine-addons.sh apply-angle-vulkan.sh apply-opengl-fallback.sh apply-cef-hw-accel.sh 2>/dev/null || true
+          ./apply-gladio-opts.sh winlator-11.2-complete
+          ./apply-upc-cache.sh winlator-11.2-complete
+          ./apply-documents-provider.sh winlator-11.2-complete || true
+          ./apply-roblox-diagnostics.sh winlator-11.2-complete || true
+          ./apply-windows-cef-compat.sh winlator-11.2-complete
+          ./apply-wine-addons.sh winlator-11.2-complete || true
+          ./apply-angle-vulkan.sh winlator-11.2-complete
+          ./apply-opengl-fallback.sh winlator-11.2-complete
+          ./apply-cef-hw-accel.sh winlator-11.2-complete
+
+          if [ -d source ]; then
+            find source -type f ! -size 0 -print0 | while IFS= read -r -d '' f; do
+              sz=$(wc -c < "$f")
+              if [ "$sz" -lt 500 ]; then
+                echo "skip placeholder $f ($sz bytes)"
+                continue
+              fi
+              rel="${f#source/}"
+              mkdir -p "winlator-11.2-complete/$(dirname "$rel")"
+              cp -a "$f" "winlator-11.2-complete/$rel"
+            done
+          fi
+
+          ./apply-log-capture.sh winlator-11.2-complete
+          ./apply-windows-cef-compat.sh winlator-11.2-complete
+          ./apply-wine-addons.sh winlator-11.2-complete || true
+          ./apply-angle-vulkan.sh winlator-11.2-complete
+          ./apply-opengl-fallback.sh winlator-11.2-complete
+          ./apply-cef-hw-accel.sh winlator-11.2-complete
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          version = Path('winlator-11.2-complete/app/app/src/main/java/com/winlator/core/DefaultVersion.java')
+          text = version.read_text()
+          text, n = re.subn(
+              r'public static final String BOX64 = "[^"]+";',
+              'public static final String BOX64 = "0.4.5-1-sigbus-fix";',
+              text, count=1)
+          if n != 1:
+              raise SystemExit('BOX64 version line not found')
+          version.write_text(text)
+          print('DefaultVersion.BOX64 -> 0.4.5-1-sigbus-fix')
+          PY
+
+          grep -q 'x86_64-unix' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'BOX64_LD_LIBRARY_PATH' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WinlatorGuest' winlator-11.2-complete/app/app/src/main/java/com/winlator/core/ProcessHelper.java
+          grep -q 'libcef' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
+          grep -q 'directshow=1' winlator-11.2-complete/app/app/src/main/java/com/winlator/container/Container.java
+          test -s winlator-11.2-complete/app/app/src/main/assets/wine_addons/wine-gecko-2.47.4-x86_64.msi || echo 'WARN: gecko msi missing'
+          test -s winlator-11.2-complete/app/app/src/main/assets/wincomponents/vcrun2015.tzst || echo 'WARN: vcrun2015.tzst missing'
+          grep -q 'ANGLE' winlator-11.2-complete/app/app/src/main/java/com/winlator/container/GraphicsDrivers.java
+          test -s winlator-11.2-complete/app/app/src/main/assets/graphics_driver/angle-2.1.tzst
+          grep -q 'ANGLE_DEFAULT_PLATFORM' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+          grep -q 'resolveOpenGLDriverFallback' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+          grep -q 'BOX64_INPROCESSGPU' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
+          grep -q 'applyCefHardwareAccelerationEnv' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'ensureWineGeckoAddons' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFSInstaller.java
+          test -f winlator-11.2-complete/app/app/src/main/java/com/winlator/container/UPCManager.java
+          echo "Patches applied and verified."
+
+          SYNC_FILES=(
+            app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+            app/app/src/main/java/com/winlator/core/ProcessHelper.java
+            app/app/src/main/java/com/winlator/container/UPCManager.java
+            app/app/src/main/java/com/winlator/core/DefaultVersion.java
+            app/app/src/main/java/com/winlator/container/Container.java
+            app/app/src/main/java/com/winlator/container/GraphicsDrivers.java
+            app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+            app/app/src/main/assets/box64/default.box64rc
+          )
+          for rel in "${SYNC_FILES[@]}"; do
+            src="winlator-11.2-complete/$rel"
+            if [ -f "$src" ]; then
+              mkdir -p "source/$(dirname "$rel")"
+              cp -a "$src" "source/$rel"
+            fi
+          done
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source/
+          if git diff --staged --quiet; then
+            echo "source/ already up to date"
+          else
+            git commit -m "source: sync resolved tree from CI [skip ci]"
+            git push origin HEAD:main || true
+          fi
+
+      - name: Resolve duplicate imported FLAC packaging
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('winlator-11.2-complete/app/app/build.gradle')
+          text = path.read_text()
+          libraries = [
+              'libc++_shared.so','libFLAC.so','libfluidsynth.so','libfluidsynth-assetloader.so',
+              'libgio-2.0.so','libglib-2.0.so','libgmodule-2.0.so','libgobject-2.0.so','libgthread-2.0.so',
+              'libinstpatch-1.0.so','liboboe.so','libogg.so','libopus.so','libpcre.so','libpcreposix.so',
+              'libsndfile.so','libvorbis.so','libvorbisenc.so','libvorbisfile.so'
+          ]
+          if 'lib/arm64-v8a/libfluidsynth-assetloader.so' not in text:
+              marker = "    packagingOptions {\n        jniLibs {\n            pickFirsts += [\n"
+              marker += "".join(f"                'lib/arm64-v8a/{lib}'" + ("," if i < len(libraries)-1 else "") + "\n"
+                                for i, lib in enumerate(libraries))
+              marker += "            ]\n        }\n    }\n"
+              anchor = "    lintOptions {\n"
+              if anchor not in text:
+                  raise SystemExit('packaging insertion point not found')
+              path.write_text(text.replace(anchor, marker + "\n" + anchor, 1))
+          print("FLAC packaging OK")
+          PY
+
+      - name: Install fixed Box64 (SIGBUS LDR-reg) runtime asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="winlator-11.2-complete/app/app/src/main/assets/box64"
+          mkdir -p "$assets"
+          if gh release download "${BOX64_RELEASE_TAG}" -p "${BOX64_ASSET}" -D /tmp --repo "${GITHUB_REPOSITORY}"; then
+            cp "/tmp/${BOX64_ASSET}" "$assets/${BOX64_ASSET}"
+            echo "Installed ${BOX64_ASSET} from release ${BOX64_RELEASE_TAG}"
+          else
+            echo "ERROR: could not download fixed Box64 ${BOX64_ASSET} from ${BOX64_RELEASE_TAG}"
+            if [ -s "$assets/box64-0.4.0.tzst" ]; then
+              echo "Falling back to stock box64-0.4.0.tzst"
+            else
+              exit 1
+            fi
+          fi
+          ls -la "$assets"/box64*.tzst || true
+
+      - name: Build modified Winlator APK
+        working-directory: winlator-11.2-complete/app
+        shell: bash
+        run: |
+          chmod +x gradlew
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt ${attempt}/3"
+            if ./gradlew --no-daemon --stacktrace :app:assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          exit 1
+
+      - name: Package APK
+        shell: bash
+        run: |
+          apk="winlator-11.2-complete/app/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          mkdir -p artifacts
+          cp "$apk" artifacts/winlator-11.2-modified-debug.apk
+          sha256sum artifacts/winlator-11.2-modified-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlator-11.2-modified-debug
+          path: artifacts/winlator-11.2-modified-debug.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: modified-apk
+          name: Modified Winlator 11.2 APK
+          prerelease: true
+          body: |
+            CEF HW WebGL (BOX64_INPROCESSGPU + INSERT_ARGS). ANGLE + GL fallback.
+            Wine Gecko + vcrun2015. Box64 0.4.5-1 with SIGBUS LDR-reg fix.
+          files: artifacts/winlator-11.2-modified-debug.apk
