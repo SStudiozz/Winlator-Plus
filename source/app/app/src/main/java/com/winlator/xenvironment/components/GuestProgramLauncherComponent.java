@@ -130,9 +130,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String command = rootDir + "/usr/local/bin/box64 " + guestCmd;
         logLaunchProvenance(rootFS, envVars, command);
 
-        final int spawned = applyCefHardwareAccelerationEnv(envVars, guestExecutable);
+        applyCefHardwareAccelerationEnv(envVars, guestExecutable);
         logCefAndRendererDiagnostics(envVars, guestExecutable);
-        ProcessHelper.exec(command, envVars, rootDir, (status) -> {
+        final int spawned = ProcessHelper.exec(command, envVars, rootDir, (status) -> {
             Log.e(TAG, "========== GUEST EXIT status=" + status + " ==========");
             synchronized (lock) { pid = -1; }
             if (terminationCallback != null) terminationCallback.call(status);
