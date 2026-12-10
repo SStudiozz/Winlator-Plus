@@ -35,11 +35,7 @@ public class RootFS {
     }
 
     public boolean isValid() {
-        // Marker: WINLATOR_GUEST_GLIBC_REPAIR_V1 — rootfs without guest glibc cannot run Wine/Box64
-        if (!rootDir.isDirectory() || !getRFSVersionFile().exists()) return false;
-        File libc = new File(rootDir, "lib/x86_64-linux-gnu/libc.so.6");
-        File libcUsr = new File(rootDir, "usr/lib/x86_64-linux-gnu/libc.so.6");
-        return (libc.isFile() && libc.length() > 1024) || (libcUsr.isFile() && libcUsr.length() > 1024);
+        return rootDir.isDirectory() && getRFSVersionFile().exists();
     }
 
     public int getVersion() {
