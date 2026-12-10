@@ -44,33 +44,34 @@ index c162235..946442c 100644
  #endif
  
 diff --git a/src/wrapped/wrappedlibc_private.h b/src/wrapped/wrappedlibc_private.h
-index 1111111..2222222 100644
+index bb744e1..5e374f6 100644
 --- a/src/wrapped/wrappedlibc_private.h
 +++ b/src/wrapped/wrappedlibc_private.h
-@@ -316,7 +316,11 @@ GOW(erand48_r, iFppp)
+@@ -316,7 +316,11 @@ GO(erand48, dFp)
+ GOW(erand48_r, iFppp)
  GOM(err, vFEipV)
  //DATAB(errno, 
--GO(__errno_location, pFv)
 +#ifdef ANDROID
 +GO2(__errno_location, pFv, __errno)   // Bionic: __errno, not __errno_location
 +#else
-+GO(__errno_location, pFv)
+ GO(__errno_location, pFv)
 +#endif
  GOWM(error, vFEiipV)
  GOWM(error_at_line, vFEiipupV)
  //DATAB(error_message_count, 4)
-@@ -2667,7 +2671,11 @@ GOM(__xmknodat, iFEiipup)
+@@ -2667,7 +2671,11 @@ GO(xdr_void, iFv)
+ GOM(__xmknod, iFEipup)
+ GOM(__xmknodat, iFEiipup)
  #endif
--GO(__xpg_basename, pFp)
 +#ifdef ANDROID
 +GO2(__xpg_basename, pFp, basename)
 +#else
-+GO(__xpg_basename, pFp)
+ GO(__xpg_basename, pFp)
 +#endif
  GOW(__xpg_sigpause, iFi)
  GO(__xpg_strerror_r, pFipL)
  //GOM(xprt_register, vFp)
-@@ -2714,6 +2722,8 @@ GOM(__udivti3, HFHH)    //%noE
+@@ -2715,6 +2723,8 @@ GOM(__udivti3, HFHH)    //%noE
  #ifdef ANDROID
  GOM(__libc_init, vFEpppp)
  GO(__errno, pFv)
