@@ -1,0 +1,81 @@
+diff --git a/src/wrapped/wrappedlibc.c b/src/wrapped/wrappedlibc.c
+index c162235..946442c 100644
+--- a/src/wrapped/wrappedlibc.c
++++ b/src/wrapped/wrappedlibc.c
+@@ -2287,10 +2287,38 @@ void CreateCpuCacheSize(int fd, int cpu, int index)
+ 
+ #ifdef ANDROID
+ static int shm_open(const char *name, int oflag, mode_t mode) {
+-    return -1;
++    char path[512];
++    const char* tmp = getenv("TMPDIR");
++    if (!tmp || !tmp[0]) tmp = "/tmp";
++    const char* n = name ? name : "box64shm";
++    while (*n == '/') ++n;
++    snprintf(path, sizeof(path), "%s/box64-shm-%s", tmp, n);
++    for (char* pth = path + strlen(tmp) + 1; *pth; ++pth) {
++        if (*pth == '/') *pth = '_';
++    }
++    return open(path, oflag, mode);
+ }
+ static int shm_unlink(const char *name) {
+-    return -1;
++    char path[512];
++    const char* tmp = getenv("TMPDIR");
++    if (!tmp || !tmp[0]) tmp = "/tmp";
++    const char* n = name ? name : "box64shm";
++    while (*n == '/') ++n;
++    snprintf(path, sizeof(path), "%s/box64-shm-%s", tmp, n);
++    for (char* pth = path + strlen(tmp) + 1; *pth; ++pth) {
++        if (*pth == '/') *pth = '_';
++    }
++    return unlink(path);
++}
++EXPORT int my_shm_open(x64emu_t* emu, void* name, int oflag, uint32_t mode)
++{
++    (void)emu;
++    return shm_open((const char*)name, oflag, (mode_t)mode);
++}
++EXPORT int my_shm_unlink(x64emu_t* emu, void* name)
++{
++    (void)emu;
++    return shm_unlink((const char*)name);
+ }
+ #endif
+ 
+diff --git a/src/wrapped/wrappedlibc_private.h b/src/wrapped/wrappedlibc_private.h
+index 1111111..2222222 100644
+--- a/src/wrapped/wrappedlibc_private.h
++++ b/src/wrapped/wrappedlibc_private.h
+@@ -316,7 +316,11 @@ GOW(erand48_r, iFppp)
+ GOM(err, vFEipV)
+ //DATAB(errno, 
+-GO(__errno_location, pFv)
++#ifdef ANDROID
++GO2(__errno_location, pFv, __errno)   // Bionic: __errno, not __errno_location
++#else
++GO(__errno_location, pFv)
++#endif
+ GOWM(error, vFEiipV)
+ GOWM(error_at_line, vFEiipupV)
+ //DATAB(error_message_count, 4)
+@@ -2667,7 +2671,11 @@ GOM(__xmknodat, iFEiipup)
+ #endif
+-GO(__xpg_basename, pFp)
++#ifdef ANDROID
++GO2(__xpg_basename, pFp, basename)
++#else
++GO(__xpg_basename, pFp)
++#endif
+ GOW(__xpg_sigpause, iFi)
+ GO(__xpg_strerror_r, pFipL)
+ //GOM(xprt_register, vFp)
+@@ -2714,6 +2722,8 @@ GOM(__udivti3, HFHH)    //%noE
+ #ifdef ANDROID
+ GOM(__libc_init, vFEpppp)
+ GO(__errno, pFv)
++GOM(shm_open, iFEpOu)
++GOM(shm_unlink, iFEp)
+ GO(android_set_abort_message, vFp)
+ #else
+ // Those symbols don't exist in non-Android builds
