@@ -61,6 +61,36 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq zstd cabextract binutils
 
+      - name: Package guest x86_64 glibc into APK assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/glibc-pkg/lib/x86_64-linux-gnu /tmp/glibc-pkg/lib64 /tmp/glibc-pkg/usr/lib/x86_64-linux-gnu
+          cd /tmp
+          curl -sL -o libc6.deb "https://launchpad.net/ubuntu/+archive/primary/+files/libc6_2.35-0ubuntu3.8_amd64.deb"
+          curl -sL -o libgcc.deb "https://launchpad.net/ubuntu/+archive/primary/+files/libgcc-s1_12.3.0-1ubuntu1~22.04_amd64.deb"
+          test "$(wc -c < libc6.deb)" -gt 1000000
+          mkdir -p deb-libc deb-gcc
+          (cd deb-libc && ar x ../libc6.deb && zstd -d -c data.tar.zst | tar -x \
+            ./lib/x86_64-linux-gnu/libc.so.6 \
+            ./lib/x86_64-linux-gnu/libdl.so.2 \
+            ./lib/x86_64-linux-gnu/libpthread.so.0 \
+            ./lib/x86_64-linux-gnu/libm.so.6 \
+            ./lib/x86_64-linux-gnu/librt.so.1 \
+            ./lib/x86_64-linux-gnu/libresolv.so.2 \
+            ./lib/x86_64-linux-gnu/libnss_files.so.2 \
+            ./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
+            ./lib64/ld-linux-x86-64.so.2)
+          (cd deb-gcc && ar x ../libgcc.deb && zstd -d -c data.tar.zst | tar -x ./lib/x86_64-linux-gnu/libgcc_s.so.1)
+          cp -a deb-libc/lib/x86_64-linux-gnu/* /tmp/glibc-pkg/lib/x86_64-linux-gnu/
+          cp -a deb-libc/lib64/ld-linux-x86-64.so.2 /tmp/glibc-pkg/lib64/
+          cp -a deb-gcc/lib/x86_64-linux-gnu/libgcc_s.so.1 /tmp/glibc-pkg/lib/x86_64-linux-gnu/
+          cp -a /tmp/glibc-pkg/lib/x86_64-linux-gnu/* /tmp/glibc-pkg/usr/lib/x86_64-linux-gnu/
+          readelf -h /tmp/glibc-pkg/lib/x86_64-linux-gnu/libc.so.6 | grep -q 'X86-64'
+          mkdir -p /tmp/guest-glibc-out
+          tar -C /tmp/glibc-pkg -cf - . | zstd -T0 -19 -o /tmp/guest-glibc-out/guest-x86_64-glibc.tzst
+          ls -lh /tmp/guest-glibc-out/guest-x86_64-glibc.tzst
+
       - name: Clone upstream, apply patches, overlay source/, sync
         shell: bash
         run: |
@@ -68,6 +98,15 @@ jobs:
           git clone --branch "${UPSTREAM_WINLATOR_TAG}" --depth 1 --recurse-submodules \
             https://github.com/brunodev85/winlator.git winlator-11.2-complete
           chmod +x winlator-11.2-complete/app/gradlew
+
+          if [ -f /tmp/guest-glibc-out/guest-x86_64-glibc.tzst ]; then
+            mkdir -p winlator-11.2-complete/app/app/src/main/assets
+            cp /tmp/guest-glibc-out/guest-x86_64-glibc.tzst winlator-11.2-complete/app/app/src/main/assets/guest-x86_64-glibc.tzst
+            ls -lh winlator-11.2-complete/app/app/src/main/assets/guest-x86_64-glibc.tzst
+          else
+            echo "ERROR: guest-x86_64-glibc.tzst not packaged"
+            exit 1
+          fi
 
           if [ -f patches/gladio-main.c.new ]; then
             install -m 644 patches/gladio-main.c.new       winlator-11.2-complete/gladio/src/main.c
@@ -148,9 +187,9 @@ jobs:
           grep -q 'WINLATOR_HW_ACCEL_HARDENED' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'WINLATOR_HW_DIAG_V2' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'NO_HW_ACCEL' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
-          grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V2' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q 'EXPECTED_MISSING' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          # CRITICAL: isValid must NOT require x86_64 libc
+          test -s winlator-11.2-complete/app/app/src/main/assets/guest-x86_64-glibc.tzst
+          grep -q 'guest-x86_64-glibc.tzst' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V3' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           ! grep -q 'lib/x86_64-linux-gnu/libc.so.6' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java || (echo 'FAIL: RootFS still gates on libc' && exit 1)
           grep -q 'getRFSVersionFile().exists()' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java
           grep -q 'VK_ICD_FILENAMES' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
@@ -273,6 +312,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            RootFS.isValid fixed (container create works). Box64 Bionic libc symbols + SIGBUS.
-            CEF HW, ANGLE/Zink/Gladio, Wine Gecko + vcrun2015.
+            Bundled real x86_64 glibc (guest-x86_64-glibc.tzst) for Wine ntdll.
+            Box64 Bionic wrappers + SIGBUS fix. RootFS.isValid fixed. CEF/ANGLE.
           files: artifacts/winlator-11.2-modified-debug.apk
