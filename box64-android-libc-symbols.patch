@@ -1,12 +1,14 @@
 diff --git a/src/wrapped/wrappedlibc.c b/src/wrapped/wrappedlibc.c
-index c162235..946442c 100644
+index c162235..7a06f03 100644
 --- a/src/wrapped/wrappedlibc.c
 +++ b/src/wrapped/wrappedlibc.c
-@@ -2287,10 +2287,38 @@ void CreateCpuCacheSize(int fd, int cpu, int index)
+@@ -2286,13 +2286,44 @@ void CreateCpuCacheSize(int fd, int cpu, int index)
+ }
  
  #ifdef ANDROID
- static int shm_open(const char *name, int oflag, mode_t mode) {
+-static int shm_open(const char *name, int oflag, mode_t mode) {
 -    return -1;
++static int box64_android_shm_open(const char *name, int oflag, mode_t mode) {
 +    char path[512];
 +    const char* tmp = getenv("TMPDIR");
 +    if (!tmp || !tmp[0]) tmp = "/tmp";
@@ -17,9 +19,8 @@ index c162235..946442c 100644
 +        if (*pth == '/') *pth = '_';
 +    }
 +    return open(path, oflag, mode);
- }
- static int shm_unlink(const char *name) {
--    return -1;
++}
++static int box64_android_shm_unlink(const char *name) {
 +    char path[512];
 +    const char* tmp = getenv("TMPDIR");
 +    if (!tmp || !tmp[0]) tmp = "/tmp";
@@ -31,20 +32,28 @@ index c162235..946442c 100644
 +    }
 +    return unlink(path);
 +}
++#define shm_open box64_android_shm_open
++#define shm_unlink box64_android_shm_unlink
++#endif
++
 +EXPORT int my_shm_open(x64emu_t* emu, void* name, int oflag, uint32_t mode)
 +{
 +    (void)emu;
 +    return shm_open((const char*)name, oflag, (mode_t)mode);
-+}
+ }
+-static int shm_unlink(const char *name) {
+-    return -1;
 +EXPORT int my_shm_unlink(x64emu_t* emu, void* name)
 +{
 +    (void)emu;
 +    return shm_unlink((const char*)name);
  }
- #endif
+-#endif
  
+ #define TMP_CPUINFO "box64_tmpcpuinfo"
+ #define TMP_CPUTOPO "box64_tmpcputopo%d"
 diff --git a/src/wrapped/wrappedlibc_private.h b/src/wrapped/wrappedlibc_private.h
-index bb744e1..5e374f6 100644
+index 28a1229..bda5809 100644
 --- a/src/wrapped/wrappedlibc_private.h
 +++ b/src/wrapped/wrappedlibc_private.h
 @@ -316,7 +316,11 @@ GO(erand48, dFp)
@@ -71,12 +80,14 @@ index bb744e1..5e374f6 100644
  GOW(__xpg_sigpause, iFi)
  GO(__xpg_strerror_r, pFipL)
  //GOM(xprt_register, vFp)
-@@ -2715,6 +2723,8 @@ GOM(__udivti3, HFHH)    //%noE
+@@ -2712,6 +2720,10 @@ GOWM(_ITM_memcpyRnWt, vFppL)  //%noE
+ 
+ GOM(__udivti3, HFHH)    //%noE
+ 
++// Always declare: Wine ntdll (GLIBC_2.34) imports shm_open from libc; Android needs custom impl
++GOM(shm_open, iFEpOu)
++GOM(shm_unlink, iFEp)
++
  #ifdef ANDROID
  GOM(__libc_init, vFEpppp)
  GO(__errno, pFv)
-+GOM(shm_open, iFEpOu)
-+GOM(shm_unlink, iFEp)
- GO(android_set_abort_message, vFp)
- #else
- // Those symbols don't exist in non-Android builds
