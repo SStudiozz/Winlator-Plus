@@ -148,7 +148,11 @@ jobs:
           grep -q 'WINLATOR_HW_ACCEL_HARDENED' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'WINLATOR_HW_DIAG_V2' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'NO_HW_ACCEL' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
-          grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V1' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V2' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'EXPECTED_MISSING' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          # CRITICAL: isValid must NOT require x86_64 libc
+          ! grep -q 'lib/x86_64-linux-gnu/libc.so.6' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java || (echo 'FAIL: RootFS still gates on libc' && exit 1)
+          grep -q 'getRFSVersionFile().exists()' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java
           grep -q 'VK_ICD_FILENAMES' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'resolveOpenGLDriverFallback' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'BOX64_INPROCESSGPU' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
@@ -269,6 +273,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Guest glibc repair (libc.so.6 / ntdll). CEF HW. ANGLE/Zink/Gladio.
-            Box64 0.4.5-1 SIGBUS LDR-reg fix. Wine Gecko + vcrun2015.
+            RootFS.isValid fixed (container create works). Box64 Bionic libc symbols + SIGBUS.
+            CEF HW, ANGLE/Zink/Gladio, Wine Gecko + vcrun2015.
           files: artifacts/winlator-11.2-modified-debug.apk
