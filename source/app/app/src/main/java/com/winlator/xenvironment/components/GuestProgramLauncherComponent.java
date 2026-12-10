@@ -101,6 +101,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             rootDir + "/lib:" +
             rootDir + "/usr/lib";
         envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
+        // Marker: WINLATOR_LOCALE_C_UTF8_V1
+        if (!envVars.has("LANG")) envVars.put("LANG", "C.UTF-8");
+        if (!envVars.has("LC_ALL")) envVars.put("LC_ALL", "C.UTF-8");
+        if (!envVars.has("LC_CTYPE")) envVars.put("LC_CTYPE", "C.UTF-8");
         envVars.put("WINEDLLPATH", wineRoot + "/lib/wine");
         File upcCacheDir = UPCManager.getBox64Dir(rootFS);
         if (!upcCacheDir.isDirectory()) upcCacheDir.mkdirs();
@@ -117,6 +121,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (this.envVars != null) envVars.putAll(this.envVars);
         envVars.put("LD_LIBRARY_PATH", "/system/lib64:/system/lib:" + rootFS.getLibDir().getPath());
         envVars.put("BOX64_LD_LIBRARY_PATH", box64LibPath);
+        // Marker: WINLATOR_LOCALE_C_UTF8_V1
+        if (!envVars.has("LANG")) envVars.put("LANG", "C.UTF-8");
+        if (!envVars.has("LC_ALL")) envVars.put("LC_ALL", "C.UTF-8");
+        if (!envVars.has("LC_CTYPE")) envVars.put("LC_CTYPE", "C.UTF-8");
         envVars.put("WINEDLLPATH", wineRoot + "/lib/wine");
 
         File shmDir = new File(rootDir, "/tmp/shm");
