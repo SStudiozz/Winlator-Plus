@@ -122,7 +122,7 @@ jobs:
               winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
           fi
 
-          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh apply-wine-addons.sh apply-angle-vulkan.sh apply-opengl-fallback.sh apply-cef-hw-accel.sh apply-hw-accel-harden.sh apply-hw-accel-diag.sh apply-guest-glibc-repair.sh 2>/dev/null || true
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh apply-wine-addons.sh apply-angle-vulkan.sh apply-opengl-fallback.sh apply-cef-hw-accel.sh apply-hw-accel-harden.sh apply-hw-accel-diag.sh apply-guest-glibc-repair.sh apply-force-emulated-glibc.sh 2>/dev/null || true
           ./apply-gladio-opts.sh winlator-11.2-complete
           ./apply-upc-cache.sh winlator-11.2-complete
           ./apply-documents-provider.sh winlator-11.2-complete || true
@@ -134,6 +134,7 @@ jobs:
           ./apply-hw-accel-harden.sh winlator-11.2-complete
           ./apply-hw-accel-diag.sh winlator-11.2-complete
           ./apply-guest-glibc-repair.sh winlator-11.2-complete
+          ./apply-force-emulated-glibc.sh winlator-11.2-complete
           ./apply-cef-hw-accel.sh winlator-11.2-complete
 
           if [ -d source ]; then
@@ -157,6 +158,7 @@ jobs:
           ./apply-hw-accel-harden.sh winlator-11.2-complete
           ./apply-hw-accel-diag.sh winlator-11.2-complete
           ./apply-guest-glibc-repair.sh winlator-11.2-complete
+          ./apply-force-emulated-glibc.sh winlator-11.2-complete
           ./apply-cef-hw-accel.sh winlator-11.2-complete
 
           python3 - <<'PY'
@@ -190,6 +192,8 @@ jobs:
           test -s winlator-11.2-complete/app/app/src/main/assets/guest-x86_64-glibc.tzst
           grep -q 'guest-x86_64-glibc.tzst' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V3' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'BOX64_EMULATED_LIBS' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WINLATOR_FORCE_EMULATED_GLIBC_V1' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           ! grep -q 'lib/x86_64-linux-gnu/libc.so.6' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java || (echo 'FAIL: RootFS still gates on libc' && exit 1)
           grep -q 'getRFSVersionFile().exists()' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java
           grep -q 'VK_ICD_FILENAMES' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
@@ -312,6 +316,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            Bundled real x86_64 glibc (guest-x86_64-glibc.tzst) for Wine ntdll.
-            Box64 Bionic wrappers + SIGBUS fix. RootFS.isValid fixed. CEF/ANGLE.
+            BOX64_EMULATED_LIBS forces baked guest glibc (fixes wineserver __ctype_*_loc).
+            Bundled guest-x86_64-glibc.tzst + Box64 SIGBUS + Bionic maps. CEF/ANGLE.
           files: artifacts/winlator-11.2-modified-debug.apk
