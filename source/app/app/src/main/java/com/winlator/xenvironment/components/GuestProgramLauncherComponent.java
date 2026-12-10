@@ -78,10 +78,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         RootFS rootFS = environment.getRootFS();
         File rootDir = rootFS.getRootDir();
 
-        boolean glibcOk = ensureGuestX64Glibc(rootFS);
-        if (!glibcOk) {
-            Log.e(TAG, "WHEN=execGuest RESULT=ABORT WHY=guest_glibc_missing HOW=refusing_to_start_wine_without_libc.so.6");
-        }
+        ensureGuestX64Glibc(rootFS);
 
         EnvVars envVars = new EnvVars();
         addBox64EnvVars(envVars);
@@ -203,145 +200,46 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
 
+
     /**
-     * Marker: WINLATOR_GUEST_GLIBC_REPAIR_V1
-     * Wine x86_64-unix ntdll.so must link against a real guest glibc.
-     * If libc.so.6 is missing, Box64 falls back to native-wrapped libc and
-     * fails relocation (__errno_location, shm_open, __xpg_basename).
+     * Marker: WINLATOR_GUEST_GLIBC_REPAIR_V3
+     * Install bundled x86_64 glibc (assets/guest-x86_64-glibc.tzst) so Box64 can
+     * load a real guest libc instead of incomplete Bionic wraps for Wine ntdll.
+     * Never blocks RootFS.isValid / container create.
      */
     private boolean ensureGuestX64Glibc(RootFS rootFS) {
-        final String TAG_HW = "WinlatorHW";
         File rootDir = rootFS.getRootDir();
         File multiarch = new File(rootDir, "lib/x86_64-linux-gnu");
-        File usrMulti = new File(rootDir, "usr/lib/x86_64-linux-gnu");
         File libc = new File(multiarch, "libc.so.6");
-        File libcUsr = new File(usrMulti, "libc.so.6");
-
-        android.util.Log.i(TAG, "WHEN=guest_glibc phase=probe multiarch=" + multiarch.getAbsolutePath()
-                + " libc_exists=" + libc.isFile()
-                + " libc_usr_exists=" + libcUsr.isFile()
-                + " multiarch_dir=" + multiarch.isDirectory());
-
-        if (libc.isFile() && libc.length() > 1024) {
-            android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=libc.so.6_present HOW=" + libc.getAbsolutePath() + " size=" + libc.length());
+        if (libc.isFile() && libc.length() > 100000) {
+            android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=present HOW=" + libc.getAbsolutePath()
+                    + " size=" + libc.length());
             return true;
         }
-        if (libcUsr.isFile() && libcUsr.length() > 1024) {
-            try {
-                multiarch.mkdirs();
-                if (!libc.exists()) {
-                    Os.symlink(libcUsr.getAbsolutePath(), libc.getAbsolutePath());
-                }
-            } catch (Throwable e) {
-                try {
-                    multiarch.mkdirs();
-                    FileUtils.copy(libcUsr, libc);
-                } catch (Throwable e2) {
-                    android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=FAIL WHY=cannot_link_usr_libc HOW=" + e2.getMessage());
-                }
-            }
-            if (libc.isFile()) {
-                android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=linked_from_usr_lib HOW=" + libc.getAbsolutePath());
-                return true;
-            }
-        }
-
-        if (multiarch.isDirectory()) {
-            File[] files = multiarch.listFiles();
-            if (files != null) {
-                File ver = null;
-                for (File f : files) {
-                    String n = f.getName();
-                    if (f.isFile() && n.startsWith("libc-") && n.endsWith(".so") && f.length() > 1024) {
-                        ver = f;
-                        break;
-                    }
-                }
-                if (ver != null) {
-                    try {
-                        if (libc.exists()) libc.delete();
-                        Os.symlink(ver.getName(), libc.getAbsolutePath());
-                        android.util.Log.w(TAG, "WHEN=guest_glibc RESULT=REPAIRED WHY=relinked_libc.so.6 HOW=symlink->" + ver.getName());
-                    } catch (Throwable e) {
-                        try {
-                            FileUtils.copy(ver, libc);
-                            android.util.Log.w(TAG, "WHEN=guest_glibc RESULT=REPAIRED WHY=copied_versioned_libc HOW=" + ver.getName());
-                        } catch (Throwable e2) {
-                            android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=FAIL WHY=relink_failed HOW=" + e2.getMessage());
-                        }
-                    }
-                    if (libc.isFile() && libc.length() > 1024) return true;
-                }
-            }
-        }
-
-        android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=MISSING"
-                + " WHY=libc.so.6_not_in_rootfs"
-                + " HOW=Box64_will_use_native_wrapped_libc_and_ntdll_relocation_will_fail"
-                + " FIX=re-extracting_rootfs.tzst_from_assets");
-        android.util.Log.e(TAG_HW, "WHEN=guest_glibc RESULT=FAIL WHY=missing_guest_libc FIX=extracting_rootfs.tzst");
+        android.util.Log.w(TAG, "WHEN=guest_glibc RESULT=MISSING WHY=no_x86_64_libc FIX=extract_bundled_guest-x86_64-glibc.tzst");
         try {
             Context context = environment.getContext();
             multiarch.mkdirs();
-            boolean ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "rootfs.tzst", rootDir);
-            android.util.Log.w(TAG, "WHEN=guest_glibc phase=reextract_rootfs ok=" + ok);
-            try {
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "rootfs_patches.tzst", rootDir);
-            } catch (Throwable ignored) {}
-        } catch (Throwable e) {
-            android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=FAIL WHY=reextract_threw HOW=" + e.getMessage(), e);
-        }
-
-        if (libc.isFile() && libc.length() > 1024) {
-            android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=reextract_restored_libc HOW=" + libc.getAbsolutePath() + " size=" + libc.length());
-            return true;
-        }
-
-        try {
-            File found = findFileNamed(rootDir, "libc.so.6", 0, 6);
-            if (found != null && found.isFile() && found.length() > 1024) {
-                multiarch.mkdirs();
-                if (!libc.getAbsolutePath().equals(found.getAbsolutePath())) {
-                    try {
-                        Os.symlink(found.getAbsolutePath(), libc.getAbsolutePath());
-                    } catch (Throwable e) {
-                        FileUtils.copy(found, libc);
-                    }
-                }
-                if (libc.isFile()) {
-                    android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=found_elsewhere HOW=" + found.getAbsolutePath());
-                    return true;
-                }
+            new File(rootDir, "lib64").mkdirs();
+            new File(rootDir, "usr/lib/x86_64-linux-gnu").mkdirs();
+            boolean ok = TarCompressorUtils.extract(
+                    TarCompressorUtils.Type.ZSTD, context, "guest-x86_64-glibc.tzst", rootDir);
+            android.util.Log.w(TAG, "WHEN=guest_glibc phase=extract_bundle ok=" + ok
+                    + " libc_now=" + (libc.isFile() ? libc.length() : 0));
+            if (libc.isFile() && libc.length() > 100000) {
+                android.util.Log.i(TAG, "WHEN=guest_glibc RESULT=OK WHY=extracted_bundle size=" + libc.length());
+                return true;
             }
         } catch (Throwable e) {
-            android.util.Log.e(TAG, "WHEN=guest_glibc search_failed HOW=" + e.getMessage());
+            android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=FAIL WHY=extract_threw HOW=" + e.getMessage(), e);
         }
-
-        android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=FATAL"
-                + " WHY=guest_x86_64_libc_unavailable_after_repair"
-                + " HOW=Wine_ntdll.so_cannot_relocate"
-                + " FIX=Settings_reinstall_ImageFS_or_reinstall_APK");
-        android.util.Log.e(TAG_HW, "WHEN=verdict RESULT=NO_GUEST_LIBC WHY=ntdll_will_fail ACTION=reinstall_ImageFS");
+        android.util.Log.e(TAG, "WHEN=guest_glibc RESULT=STILL_MISSING"
+                + " WHY=bundle_missing_or_extract_failed"
+                + " HOW=box64_may_use_bionic_wrappers"
+                + " FIX=ensure_guest-x86_64-glibc.tzst_in_apk_assets");
         return false;
     }
 
-    private File findFileNamed(File dir, String name, int depth, int maxDepth) {
-        if (dir == null || !dir.isDirectory() || depth > maxDepth) return null;
-        File[] kids = dir.listFiles();
-        if (kids == null) return null;
-        for (File k : kids) {
-            if (k.isFile() && name.equals(k.getName()) && k.length() > 1024) return k;
-        }
-        for (File k : kids) {
-            if (k.isDirectory()) {
-                String n = k.getName();
-                if (n.equals("proc") || n.equals("sys") || n.equals("dev") || n.equals(".wine")) continue;
-                File hit = findFileNamed(k, name, depth + 1, maxDepth);
-                if (hit != null) return hit;
-            }
-        }
-        return null;
-    }
 
 
     private void ensureWineNtdllSymlinks(String wineRoot) {
