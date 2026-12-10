@@ -314,6 +314,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
 
     private void applyCefHardwareAccelerationEnv(EnvVars envVars, String guestExecutable) {
+        // Marker: WINLATOR_CEF_HW_DIAG_V2
+        android.util.Log.i("WinlatorCEF", "WHEN=cef_hw_start guest=" + guestExecutable);
         if (guestExecutable == null || guestExecutable.isEmpty()) return;
         String g = guestExecutable.toLowerCase(java.util.Locale.US);
         boolean cefLike = g.contains("libcef") || g.contains("chrome") || g.contains("msedge")
@@ -338,7 +340,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String noSs = envVars.get("WINLATOR_CEF_NO_SWIFTSHADER");
         if ("1".equals(noSs) || "true".equalsIgnoreCase(noSs)) {
             gpuArgs += " --disable-software-rasterizer";
-            android.util.Log.w("WinlatorCEF", "SwiftShader banned (WINLATOR_CEF_NO_SWIFTSHADER)");
+            android.util.Log.e("WinlatorCEF", "WHEN=cef_hw RESULT=BLOCKED_SOFTWARE WHY=SwiftShader_requested HOW=CPU_Vulkan_renderer FIX=use_ANGLE_Vulkan_or_device_GPU");
         }
 
         if (!envVars.has("BOX64_INSERT_ARGS") || envVars.get("BOX64_INSERT_ARGS").isEmpty()) {
@@ -359,6 +361,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         envVars.put("WINLATOR_CEF_HW", "1");
         envVars.put("WINLATOR_CEF_USE_ANGLE", useAngle);
+        android.util.Log.i("WinlatorCEF", "WHEN=cef_hw RESULT=OK WHY=args_injected use-angle=" + useAngle
+                + " ANGLE_PLATFORM=" + envVars.get("ANGLE_DEFAULT_PLATFORM")
+                + " INPROCESSGPU=" + envVars.get("BOX64_INPROCESSGPU"));
         android.util.Log.i("WinlatorCEF",
                 "HW WebGL path guest=" + guestExecutable
                         + " BOX64_INPROCESSGPU=1 use-angle=" + useAngle
