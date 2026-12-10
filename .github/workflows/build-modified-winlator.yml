@@ -83,7 +83,7 @@ jobs:
               winlator-11.2-complete/app/app/src/main/cpp/gladiorenderer/src/request_handler.c
           fi
 
-          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh apply-wine-addons.sh apply-angle-vulkan.sh apply-opengl-fallback.sh apply-cef-hw-accel.sh apply-hw-accel-harden.sh 2>/dev/null || true
+          chmod +x apply-gladio-opts.sh apply-upc-cache.sh apply-documents-provider.sh apply-roblox-diagnostics.sh apply-log-capture.sh apply-windows-cef-compat.sh apply-wine-addons.sh apply-angle-vulkan.sh apply-opengl-fallback.sh apply-cef-hw-accel.sh apply-hw-accel-harden.sh apply-hw-accel-diag.sh 2>/dev/null || true
           ./apply-gladio-opts.sh winlator-11.2-complete
           ./apply-upc-cache.sh winlator-11.2-complete
           ./apply-documents-provider.sh winlator-11.2-complete || true
@@ -93,6 +93,7 @@ jobs:
           ./apply-angle-vulkan.sh winlator-11.2-complete
           ./apply-opengl-fallback.sh winlator-11.2-complete
           ./apply-hw-accel-harden.sh winlator-11.2-complete
+          ./apply-hw-accel-diag.sh winlator-11.2-complete
           ./apply-cef-hw-accel.sh winlator-11.2-complete
 
           if [ -d source ]; then
@@ -114,6 +115,7 @@ jobs:
           ./apply-angle-vulkan.sh winlator-11.2-complete
           ./apply-opengl-fallback.sh winlator-11.2-complete
           ./apply-hw-accel-harden.sh winlator-11.2-complete
+          ./apply-hw-accel-diag.sh winlator-11.2-complete
           ./apply-cef-hw-accel.sh winlator-11.2-complete
 
           python3 - <<'PY'
@@ -142,6 +144,8 @@ jobs:
           test -s winlator-11.2-complete/app/app/src/main/assets/graphics_driver/angle-2.1.tzst
           grep -q 'ANGLE_DEFAULT_PLATFORM' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'WINLATOR_HW_ACCEL_HARDENED' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+          grep -q 'WINLATOR_HW_DIAG_V2' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
+          grep -q 'NO_HW_ACCEL' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'VK_ICD_FILENAMES' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'resolveOpenGLDriverFallback' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
           grep -q 'BOX64_INPROCESSGPU' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
@@ -261,6 +265,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            CEF HW WebGL. ANGLE/Zink/Gladio HW harden (native VK ICD, no software). Box64 SIGBUS fix.
-            Wine Gecko + vcrun2015. Box64 0.4.5-1 with SIGBUS LDR-reg fix.
+            CEF HW WebGL. ANGLE/Zink/Gladio HW harden. Structured HW diagnostics (WHEN/WHY/HOW).
+            Box64 0.4.5-1 SIGBUS LDR-reg fix. Wine Gecko + vcrun2015.
           files: artifacts/winlator-11.2-modified-debug.apk
