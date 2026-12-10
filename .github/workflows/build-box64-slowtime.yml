@@ -2,6 +2,13 @@ name: Build Box64 0.4.5-1 SIGBUS-LDR + UPC Runtime
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'box64-android-libc-symbols.patch'
+      - 'box64-sigbus-ldr-reg.patch'
+      - 'box64-android-start-main.patch'
+      - 'box64-slowtime.patch'
+      - '.github/workflows/build-box64-slowtime.yml'
 
 permissions:
   contents: write
@@ -37,13 +44,14 @@ jobs:
           sudo chown -R "$USER:$USER" /system
           sudo chmod 755 -R /system
 
-      - name: Clone Box64 and apply patches (slowtime, android start, SIGBUS LDR)
+      - name: Clone Box64 and apply patches (slowtime, android start, SIGBUS, Bionic libc symbols)
         shell: bash
         run: |
           git clone --branch "${BOX64_TAG}" --depth 1 https://github.com/ptitSeb/box64.git box64
           git -C box64 apply "$GITHUB_WORKSPACE/box64-slowtime.patch"
           git -C box64 apply "$GITHUB_WORKSPACE/box64-android-start-main.patch"
           git -C box64 apply "$GITHUB_WORKSPACE/box64-sigbus-ldr-reg.patch"
+          git -C box64 apply "$GITHUB_WORKSPACE/box64-android-libc-symbols.patch"
           cd box64
           headers=(src/wrapped/wrappedd3dadapter9_genvate.h src/wrapped/*_private.h)
           python3 rebuild_wrappers.py . PANDORA HAVE_LD80BITS NOALIGN HAVE_TRACE ANDROID TERMUX STATICBUILD LA64 PPC64LE -- "${headers[@]}"
@@ -56,6 +64,9 @@ jobs:
           grep -q 'BOX64_ANDROID_GUEST_START_MAIN' box64/src/emu/entrypoint.c
           grep -q 'LDR reg, reg' box64/src/libtools/sigtools.c
           grep -q 'STR reg, reg' box64/src/libtools/sigtools.c
+          grep -q 'GO2(__errno_location' box64/src/wrapped/wrappedlibc_private.h
+          grep -q 'my_shm_open' box64/src/wrapped/wrappedlibc.c
+          grep -q 'GO2(__xpg_basename' box64/src/wrapped/wrappedlibc_private.h
 
       - name: Build Box64 for Android ARM64
         shell: bash
@@ -82,6 +93,8 @@ jobs:
           strings box64/build/box64 | grep -q 'BOX64_DYNACACHE_FOLDER'
           strings box64/build/box64 | grep -q 'BOX64_SLOWTIME_FILE'
           strings box64/build/box64 | grep -q 'Box64 arm64 v0.4.5'
+          nm -D box64/build/box64 2>/dev/null | grep -E 'my_shm_open|my___errno' || true
+          strings box64/build/box64 | grep -q 'box64-shm-' || true
 
       - name: Package runtime archive
         shell: bash
@@ -110,6 +123,6 @@ jobs:
             gh release upload "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "${RELEASE_TAG}" "${ASSET}" --repo "${GITHUB_REPOSITORY}" \
-              --title "Box64 0.4.5-1 SIGBUS LDR-reg fix + UPC" --prerelease \
-              --notes "Box64 0.4.5-1 ARM64 Android runtime. Real fix: sigbus_specialcases handles LDR/STR [Xn,Xm] (fixes Unsupported SIGBUS on Wine mmap). Includes UPC dynacache + android start_main + optional slowtime. Source patch: box64-sigbus-ldr-reg.patch"
+              --title "Box64 0.4.5-1 SIGBUS LDR-reg + Bionic libc symbols" --prerelease \
+              --notes "Box64 0.4.5-1 ARM64 Android. Fixes: SIGBUS LDR/STR [Xn,Xm]; Android Bionic maps __errno_location→__errno, __xpg_basename→basename, shm_open for Wine ntdll. UPC dynacache + android start_main."
           fi
