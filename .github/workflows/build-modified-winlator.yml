@@ -192,8 +192,8 @@ jobs:
           test -s winlator-11.2-complete/app/app/src/main/assets/guest-x86_64-glibc.tzst
           grep -q 'guest-x86_64-glibc.tzst' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           grep -q 'WINLATOR_GUEST_GLIBC_REPAIR_V3' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q 'BOX64_EMULATED_LIBS' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
-          grep -q 'WINLATOR_FORCE_EMULATED_GLIBC_V1' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
+          grep -q 'WINLATOR_WINESERVER_EMULATED_GLIBC_V1' winlator-11.2-complete/app/app/src/main/assets/box64/default.box64rc
+          grep -q 'WINLATOR_LOCALE_C_UTF8_V1' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/components/GuestProgramLauncherComponent.java
           ! grep -q 'lib/x86_64-linux-gnu/libc.so.6' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java || (echo 'FAIL: RootFS still gates on libc' && exit 1)
           grep -q 'getRFSVersionFile().exists()' winlator-11.2-complete/app/app/src/main/java/com/winlator/xenvironment/RootFS.java
           grep -q 'VK_ICD_FILENAMES' winlator-11.2-complete/app/app/src/main/java/com/winlator/XServerDisplayActivity.java
@@ -316,6 +316,6 @@ jobs:
           name: Modified Winlator 11.2 APK
           prerelease: true
           body: |
-            BOX64_EMULATED_LIBS forces baked guest glibc (fixes wineserver __ctype_*_loc).
-            Bundled guest-x86_64-glibc.tzst + Box64 SIGBUS + Bionic maps. CEF/ANGLE.
+            Soft fallback: emulated guest glibc only for [wineserver].
+            Wine/games keep native(wrapped) Bionic. Guest glibc still baked.
           files: artifacts/winlator-11.2-modified-debug.apk
